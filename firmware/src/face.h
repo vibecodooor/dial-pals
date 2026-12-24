@@ -156,7 +156,8 @@ struct Face {
       behindOrb([](uint16_t *sky, uint16_t *kept, size_t bytes) { std::memcpy(sky, kept, bytes); });
     }
     world = w;
-    const float a = (w.orb * 6 - 720) * .0043633f, x = 180 + 166 * std::sin(a), y = 180 - 166 * std::cos(a);
+    // Around midnight the microphone is in the way. The moon waits beside it and goes on behind it.
+    const float a = std::clamp((w.orb * 6 - 720) * .0043633f, -2.94f, 2.94f), x = 180 + 166 * std::sin(a), y = 180 - 166 * std::cos(a);
     orbX = std::lround(x), orbY = std::lround(y);
     behindOrb([](uint16_t *sky, uint16_t *kept, size_t bytes) { std::memcpy(kept, sky, bytes); });
     if (w.light) {
