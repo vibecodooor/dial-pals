@@ -68,7 +68,7 @@ bool listening = false;     // Tap once to talk, tap again to stop.
 uint32_t spokenAt = 0;      // When his voice started on the computer.
 Motion motion;
 Damage damage;
-uint32_t interval = 32;
+uint32_t interval = 32, drawn = 0; // Milliseconds between two pictures, and when the last one began.
 
 const void *casts[8]; // Every character on board.
 int castCount = 0, castNow = 0;
@@ -371,7 +371,7 @@ void render() {
   const bool dim = asleep > 12000;
   if (const int wanted = dim ? habit.dim : habit.bright; wanted != light)
     dial::setBrightness(light = wanted);
-  interval = dim ? 100 : page.moving ? 14 : 20;
+  interval = dim ? 100 : page.moving ? 14 : 16;
 #ifdef ARDUINO
   drawUs = micros() - start;
 #endif
@@ -666,10 +666,10 @@ void step(const dial::Input &real) {
   }
   if (motion.purr(now))
     dial::purr();
-  static uint32_t last = 0;
-  if (now - last >= interval || action != Action::None || in.clicks || before != gesture.phase) {
-    last = now;
+  if (now - drawn >= interval || action != Action::None || in.clicks || before != gesture.phase) {
+    drawn = now;
     render();
   }
 }
+bool due(uint32_t ms) { return ms - drawn >= interval; }
 } // namespace app

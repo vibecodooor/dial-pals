@@ -404,6 +404,16 @@ class BridgeTests(Database):
         self.tap()
         self.assertEqual((self.sent, self.copied), ([], [self.words]))
 
+    def test_he_is_asked_more_often_while_he_is_used(self):
+        self.assertEqual(self.bridge.pause(self.now), 0.10)
+        self.turn(1)
+        self.assertLess(self.bridge.pause(self.now), 0.05)
+        self.step(6)
+        self.assertEqual(self.bridge.pause(self.now), 0.10)
+        self.talk()
+        self.step(20)
+        self.assertLess(self.bridge.pause(self.now), 0.05)  # The page is still open.
+
     def test_no_page_appears_while_he_is_busy(self):
         self.pool.gate.clear()
         self.dev.clip = bytes(8000)

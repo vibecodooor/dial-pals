@@ -17,4 +17,5 @@ void push(const uint16_t *picture, int left, int top, int right, int bottom);
 namespace app {
 void begin();
 void step(const dial::Input &input);
+bool due(uint32_t ms); // The next picture should begin now.
 } // namespace app

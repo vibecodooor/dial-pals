@@ -253,7 +253,7 @@ void setup() {
 
 void loop() {
   static uint32_t last = 0;
-  if (millis() - last >= 5) {
+  if (millis() - last >= 5 || app::due(millis())) {
     last = millis();
     int x = 0, y = 0;
     const int contacts = touchContacts(x, y);

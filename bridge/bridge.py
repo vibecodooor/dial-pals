@@ -274,7 +274,7 @@ class Bridge:
         self.replies = []
         self.requests, self.asked, self.crew = {}, set(), []
         self.moments = []
-        self.refresh_at = self.flash_until = 0
+        self.refresh_at = self.flash_until = self.used_until = 0
         self.flash_code = None
         self.offline = self.listening = False
         self.aloud, self.reading = False, None
@@ -629,11 +629,17 @@ class Bridge:
         )
         state = self.dial.state(override)
         event = self.screen.poll(state)
+        if self.card or self.live or event.turns or event.tap or event.away or event.aloud or event.helper is not None:
+            self.used_until = now + 5
         shown = (event.mode, *state.split()[1:])
         if shown != self.shown:
             print("Device confirmed", *shown, flush=True)
             self.shown = shown
         self.handle(event, now)
+
+    def pause(self, now):
+        """Seconds until the next look at the dial. While somebody uses it, the answer should feel immediate."""
+        return 0.03 if now < self.used_until else 0.10
 
     def handle(self, event, now):
         self.listening = event.mode == "listen"
@@ -695,7 +701,7 @@ def serve(dev, bridge, ear):
         if now >= bridge.refresh_at and not bridge.listening:
             ear.sync(dev)
         bridge.step(now)
-        time.sleep(0.04 if bridge.card or bridge.live else 0.10)
+        time.sleep(bridge.pause(now))
 
 
 def main():
