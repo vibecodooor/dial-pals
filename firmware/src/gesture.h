@@ -11,10 +11,11 @@ enum class Layer { Scene, Page, Listening };
 constexpr int helperX[] = {274, 86, 315}, helperY[] = {272, 272, 266};
 
 inline Zone zoneAt(int x, int y, Layer layer = Layer::Scene, int helpers = 0) {
+  const bool voice = y >= 311 && std::abs(x - 180) <= 42; // Hardly larger than the button, because fingers turn the knob here.
   if (layer != Layer::Scene)
-    return y >= 313 ? Zone::Voice : y >= 270 ? Zone::Choice : y < 78 && std::abs(x - 180) < 62 ? Zone::Icon : Zone::Text;
+    return voice ? Zone::Voice : y >= 270 && y < 313 ? Zone::Choice : y < 78 && std::abs(x - 180) < 62 ? Zone::Icon : Zone::Text;
   if (y >= 288)
-    return x >= 90 && x <= 270 ? Zone::Voice : Zone::Open;
+    return voice ? Zone::Voice : Zone::Open;
   int nearest = -1;
   for (int i = 0; i < helpers && y >= 214; ++i)
     if (const int beside = std::abs(x - helperX[i]); beside < 34 && (nearest < 0 || beside < std::abs(x - helperX[nearest])))
@@ -36,14 +37,15 @@ enum class Action { None, Tap, Talk, Cancel, Pet, Release, Confirm, Dismiss, Alo
 
 // The first contact decides what a touch may become. On him it is petting. On a page a short touch
 // presses what is under it, a stroke up or down turns the leaf and a stroke sideways throws it away.
+// While he listens every touch ends the recording, however long or shaky. Only far sideways throws it away.
 struct Gesture {
   enum Phase { Up, Pressed, Dragging, Petting, Sliding, Ignored } phase = Up;
   Zone origin = Zone::Open;
   Layer layer = Layer::Scene;
   int x = 0, y = 0, slid = 0, helpers = 0; // How many helpers are there to be touched.
-  uint32_t since = 0, stroked = 0;
+  uint32_t since = 0, stroked = 0, turned = 0;
   bool soothed = false;
-  static constexpr unsigned press = 900, relanding = 400, swap = 1100;
+  static constexpr unsigned press = 900, relanding = 400, swap = 1100, grip = 700;
   static constexpr int start = 18, throwAway = 64;
 
   // Whatever finger is down now was not meant for what has just appeared.
@@ -55,6 +57,8 @@ struct Gesture {
 
   Action update(uint32_t now, bool down, int px, int py, int clicks) {
     const auto before = phase;
+    if (clicks)
+      turned = now;
     if (!down) {
       phase = Up;
       if (before == Petting) {
@@ -64,6 +68,8 @@ struct Gesture {
       }
       if (before == Sliding && std::abs(slid) > throwAway)
         return layer == Layer::Listening ? Action::Cancel : Action::Dismiss;
+      if (layer == Layer::Listening)
+        return before == Up || before == Ignored ? Action::None : Action::Talk;
       return before == Pressed && !clicks && now - since < press ? tapped() : Action::None;
     }
     const Zone zone = zoneAt(px, py, layer, helpers);
@@ -88,7 +94,7 @@ struct Gesture {
     if (phase == Pressed && dx * dx + dy * dy > start * start) {
       phase = Dragging;
       if (layer != Layer::Scene) {
-        phase = std::abs(dx) > std::abs(dy) ? Sliding : Ignored;
+        phase = std::abs(dx) > std::abs(dy) ? Sliding : layer == Layer::Listening ? Dragging : Ignored;
         if (phase == Ignored && layer == Layer::Page)
           return dy < 0 ? Action::Next : Action::Back;
       }
@@ -108,10 +114,8 @@ struct Gesture {
 
 private:
   Action tapped() const {
-    if (layer == Layer::Listening)
-      return Action::Talk; // The whole screen ends the recording.
     switch (origin) {
-    case Zone::Voice: return Action::Talk;
+    case Zone::Voice: return turned && since - turned < grip ? Action::None : Action::Talk; // Fingers that turn the knob touch the edge.
     case Zone::Choice: return Action::Confirm;
     case Zone::Icon: return Action::Aloud;
     case Zone::Text: return Action::Next;

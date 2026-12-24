@@ -278,7 +278,7 @@ class Bridge:
         self.flash_code = None
         self.offline = self.listening = False
         self.aloud, self.reading = False, None
-        self.live = None
+        self.live = self.hearing = None
         self.shown = None
 
     def attach(self, dev):
@@ -526,6 +526,13 @@ class Bridge:
             self.asked.discard(aim.card.request.id)
         self.flash("quiet")
 
+    def abandon(self):
+        """Nobody waits for the words any more. The page from before comes back."""
+        card, job = self.hearing
+        self.jobs.remove(job)
+        if card:
+            self.open(card)
+
     def listen(self, event, now):
         """Fetch the recording while it runs, show the words, and end it after a pause."""
         if not self.live:
@@ -579,7 +586,9 @@ class Bridge:
         self.flash_code, self.flash_until = code, time.monotonic() + 3
 
     def run(self, work, done, failed):
-        self.jobs.append((self.pool.submit(work), done, failed))
+        job = self.pool.submit(work), done, failed
+        self.jobs.append(job)
+        return job
 
     def collect(self):
         for job in [j for j in self.jobs if j[0].done()]:
@@ -635,12 +644,15 @@ class Bridge:
             aim, card, self.card = self.aim, self.card, None
             clip_bytes = bytes(read_clip(self.dev, live.clip if live else bytearray(), event.length))
             before = card.text if card and card.kind == "draft" else ""  # More words for the same draft.
-            self.run(
+            job = self.run(
                 lambda: self.recognize(clip_bytes),
                 lambda words: self.heard(words, aim, before, card),
                 lambda: self.unheard(aim, before, card),
             )
+            self.hearing = card, job
             return
+        if event.away and not self.card and self.hearing and self.hearing[1] in self.jobs:
+            return self.abandon()
         if live and self.card:  # The recording was thrown away. The page under it comes back.
             return self.open(self.card)
         if event.aloud:

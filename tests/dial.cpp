@@ -64,6 +64,22 @@ static void drag(int x0, int y0, int x1, int y1) {
 }
 static int taken() { return std::exchange(app::touched, 0); }
 
+// Neighbouring poses never share their number, wherever in the row they differ.
+static void numbers() {
+  for (int before = 0; before < 200; ++before) {
+    std::vector<uint32_t> seen;
+    for (int a = -20; a <= 20; ++a)
+      for (int b = -20; b <= 20; ++b) {
+        Look look;
+        for (int value : {before, a, b, 7})
+          look.add(value);
+        seen.push_back(look.sum);
+      }
+    std::sort(seen.begin(), seen.end());
+    assert(std::adjacent_find(seen.begin(), seen.end()) == seen.end());
+  }
+}
+
 static void scene() {
   auto &motion = app::motion;
   host = "A1 work 1 4 Codex";
@@ -195,6 +211,61 @@ static void talking() {
   drag(180, 200, 40, 200); // Thrown away.
   assert(!app::listening && !app::page.open && !taken());
   run(1500);
+
+  // Real fingers slip and rest. The recording ends all the same.
+  const auto start = [] {
+    put('w', "");
+    tap(180, 333);
+    run(600);
+    assert(app::listening && !strcmp(app::page.shown, tell(Say::GoAhead)));
+  };
+  start();
+  drag(180, 333, 190, 290);
+  assert(!app::listening && app::page.open && !strcmp(app::page.shown, tell(Say::GotIt)));
+  assert(order("A1 HIDE"));
+  run(1200);
+  start();
+  run(2500, 180, 333, true);
+  assert(app::listening);
+  run(50);
+  assert(!app::listening && app::page.open);
+
+  // An angry second tap on stop loses nothing. Later a cross gives up waiting.
+  tap(180, 333);
+  tap(100, 150);
+  tap(180, 292);
+  assert(app::page.open && !app::listening && !taken());
+  run(1700);
+  tap(180, 333);
+  assert(!app::page.open && !app::listening && taken() == 2);
+  run(1500);
+
+  // The knob leaves a recording without words. With words it only ends it.
+  start();
+  run(25, 0, 0, false, 1);
+  assert(!app::listening && !app::page.open && std::exchange(app::turns, 0) == 1);
+  run(1500);
+  start();
+  put('w', "Tell the team");
+  run(100);
+  run(25, 0, 0, false, 1);
+  assert(!app::listening && app::page.open && !strcmp(app::page.shown, "Tell the team"));
+  assert(order("A1 HIDE"));
+  run(1500);
+  app::turns = 0;
+
+  // Fingers around the knob do not start one, and the words above the button belong to the chat.
+  run(25, 0, 0, false, 1);
+  run(200);
+  tap(180, 345);
+  assert(!app::listening && !taken());
+  run(1000);
+  tap(110, 335);
+  assert(!app::listening && taken() == 1);
+  tap(180, 296);
+  assert(!app::listening && taken() == 1);
+  app::turns = 0;
+  run(3000);
 }
 
 static void hours() {
@@ -250,6 +321,7 @@ int main(int argc, char **argv) {
     puts("SKIP no characters");
     return 0;
   }
+  numbers();
   app::now = t;
   app::begin();
   assert(app::ready() && order("A1 LANG de") && order("A1 LANG en") && !order("A1 LANG xx"));

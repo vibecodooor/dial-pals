@@ -420,7 +420,7 @@ void silence(bool keep) {
 #endif
   if (keep) {
     dial::buzz();
-    page.headline(tell(Say::Moment));
+    page.wait(now);
     gesture.enter(Layer::Page);
   }
 }
@@ -550,6 +550,12 @@ void step(const dial::Input &real) {
   if (listening && mic.used >= Mic::capacity)
     silence(true);
 #endif
+  if (in.clicks && listening && now - page.since > Page::grace) { // Who turns the knob wants to go on.
+    const bool said = *texts.get('w');
+    silence(said);
+    if (!said)
+      leave();
+  }
   if (in.clicks && !listening) {
     activity = now;
     notice = nullptr;
@@ -583,6 +589,8 @@ void step(const dial::Input &real) {
   } else {
     motion.glance();
   }
+  if (page.open && page.waiting && action != Action::Talk && action != Action::Dismiss)
+    action = Action::None; // There is nothing to choose or to read yet.
   switch (action) {
   case Action::Pet:
     if (motion.pet(in.x, in.y, now))
@@ -630,10 +638,15 @@ void step(const dial::Input &real) {
     break;
   }
   case Action::Talk:
-    if (listening)
+    if (listening) {
       silence(true);
-    else
+    } else if (!page.waiting || !page.open) {
       listen();
+    } else if (page.tiring(gesture.since)) {
+      touched = 2;
+      leave();
+      dial::buzz();
+    }
     break;
   case Action::Swap:
     if (castCount > 1) {

@@ -37,16 +37,19 @@ def tidy(text):
 
 
 class Recognizer:
-    """Runs the command from the settings. {wav} is the recording, 16 kHz mono."""
+    """Runs the command from the settings. {wav} is the recording, 16 kHz mono.
+
+    One at a time, because two that load the same model at once can take it away from each other."""
 
     def __init__(self, command):
         self.command = command
+        self.lock = threading.Lock()
 
     def __call__(self, pcm):
         pcm, rms = level(pcm)
         if rms < 3 or not self.command:
             return ""
-        with tempfile.TemporaryDirectory(prefix="dialpals-") as folder:
+        with self.lock, tempfile.TemporaryDirectory(prefix="dialpals-") as folder:
             audio = Path(folder) / "words.wav"
             with wave.open(str(audio), "wb") as w:
                 w.setparams((1, 2, 16000, 0, "NONE", ""))

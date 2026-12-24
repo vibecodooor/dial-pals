@@ -628,6 +628,26 @@ class BridgeTests(Database):
         self.assertIsNone(self.dev.mode)
         self.assertTrue(self.dev.state.startswith("quiet "))
 
+    def test_waiting_for_the_words_can_be_given_up(self):
+        self.talk()
+        draft = self.dev.texts["b"]
+        slow = threading.Event()
+        self.addCleanup(slow.set)
+        self.bridge.recognize = lambda clip: slow.wait(5) and "too late"
+        self.dev.mode, self.dev.clip = "listen", b""
+        self.step()
+        self.dev.mode, self.dev.clip = None, bytes(8000)
+        self.step(count=3)
+        self.assertTrue(self.dev.state.startswith("busy "))
+        self.dev.touch = 2
+        self.step(count=2)
+        self.assertFalse(self.dev.state.startswith("busy "))
+        self.assertEqual((self.bridge.card.kind, self.dev.texts["b"]), ("draft", draft))
+        slow.set()
+        self.settle()
+        self.step(count=3)
+        self.assertEqual((self.dev.texts["b"], self.sent), (draft, []))
+
     def test_talking_again_adds_to_the_draft(self):
         self.words = "Please tidy up"
         self.talk()

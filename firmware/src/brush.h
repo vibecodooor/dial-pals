@@ -4,6 +4,16 @@
 #include <cstdint>
 #include "cores.h"
 
+// One number for everything that decides how a thing looks. The shift matters: without it two small
+// steps to the left, such as -2 and -2, can cancel out and look like no step at all.
+struct Look {
+  uint32_t sum = 2166136261u;
+  void add(uint32_t value) {
+    sum = (sum ^ value) * 16777619u;
+    sum ^= sum >> 15;
+  }
+};
+
 // Painting with soft edges into a 360 x 360 picture of 16-bit colour.
 struct Brush {
   static constexpr int W = 360;

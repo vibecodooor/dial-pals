@@ -11,6 +11,7 @@ struct Page {
   using Spring = Motion::Spring;
   enum class Kind : uint8_t { Read, Choose, Listen };
   static constexpr uint32_t grace = 400; // A touch this soon after a new page was not meant for it.
+  static constexpr uint32_t patience = 1500; // From then on a cross offers to give up waiting. A second tap on stop comes sooner.
   static constexpr int iconY = Glass::bubbleY, iconR = Glass::bubbleR, choiceY = 292, choiceR = 18, talkY = 333, talkR = 18;
   static constexpr int bars = 25;
   static constexpr uint16_t ink = Face::rgb(0x0b1430);
@@ -23,6 +24,7 @@ struct Page {
   unsigned written = 0; // Counts everything that was written, so that old writing is never kept.
   Kind kind = Kind::Read;
   bool open = false, settled = false, held = false, strong = false, aloud = false, speaking = false, follow = true;
+  bool waiting = false; // The recording has ended and the computer is still finding the words.
   int id = 0, leaf = 0, count = 0, index = 0;
   uint32_t since = 0, turnedAt = 0, last = 0, heardAt = 0;
   int way = 0;
@@ -91,9 +93,18 @@ struct Page {
     label(title, headline, titleY, 210);
     write(tell(Say::GoAhead), now, true);
   }
-  void headline(const char *text) { label(title, text, titleY, 210); }
+  // What was understood so far stays. Without any words the page says that he has heard something.
+  void wait(uint32_t now) {
+    label(title, tell(Say::Moment), titleY, 210);
+    if (!strcmp(shown, tell(Say::GoAhead)))
+      write(tell(Say::GotIt), now, true);
+    waiting = true;
+    since = now;
+  }
+  bool tiring(uint32_t now) const { return waiting && now - since >= patience; }
   void begin(uint32_t now) {
     follow = true;
+    waiting = false;
     if (!open)
       last = now;
     open = true;
@@ -212,6 +223,14 @@ struct Page {
     }
   }
   void talk(float x, float alpha) {
+    if (waiting) {
+      if (!tiring(last))
+        return;
+      Brush::drop(face.pixels, x, talkY, talkR, talkR, 0xffff, .14f, alpha);
+      for (int side : {-1, 1})
+        Brush::line(face.pixels, x - 5, talkY - 5 * side, x + 5, talkY + 5 * side, 1.2f, 0xffff, alpha * .95f);
+      return;
+    }
     if (kind != Kind::Listen) {
       Brush::drop(face.pixels, x, talkY, talkR, talkR, 0xffff, .14f, alpha);
       Face::microphone(face.pixels, x, talkY, 0xffff, alpha * .95f);
@@ -238,12 +257,12 @@ struct Page {
 
   // Repaints one part of a page at rest, but only when it looks different from last time.
   template <class Mark, class Paint> void part(Part which, Area area, std::initializer_list<int> values, Mark mark, Paint paint) {
-    uint32_t look = 2166136261u;
+    Look look;
     for (int v : values)
-      look = (look ^ uint32_t(v)) * 16777619u;
-    if (looks[which] == look)
+      look.add(v);
+    if (looks[which] == look.sum)
       return;
-    looks[which] = look;
+    looks[which] = look.sum;
     const uint16_t *still = glass.pane(lamp).still;
     dial::cores.split(area.top, area.bottom + 1, 24, [&](int from, int end) {
       for (int y = from; y < end; ++y)
@@ -307,7 +326,7 @@ struct Page {
         part(Choice, choiceArea, {int(heardAt)}, mark, [&] { hearing(180, 1); });
       else
         part(Choice, choiceArea, {-1, int(wide.x * 4), strong, count > 1, int(written)}, mark, [&] { pill(180, 1); });
-      part(Talk, talkArea, {int(kind)}, mark, [&] { talk(180, 1); });
+      part(Talk, talkArea, {int(kind), waiting, tiring(now)}, mark, [&] { talk(180, 1); });
     }
   }
   bool moving = false;

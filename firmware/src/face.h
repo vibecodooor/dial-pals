@@ -267,13 +267,14 @@ struct Face {
     const int bx = std::lround(x + tx * cs - ty * sn) + pose.bobX - ball.width / 2;
     const int by = std::lround(y + tx * sn + ty * cs) + pose.bobY - ball.height / 2;
     const Patch q = stamp(ball, bx, by);
-    uint32_t look = 2166136261u, exact[4];
+    uint32_t exact[4];
     const float seat[4] = {x, y, cs, sn};
+    Look look;
     std::memcpy(exact, seat, sizeof(exact));
     for (uint32_t value : {uint32_t(pose.hat), uint32_t(flip), uint32_t(bx), uint32_t(by), exact[0], exact[1], exact[2], exact[3]})
-      look = (look ^ value) * 16777619u;
+      look.add(value);
     note(Hats, std::min(p.left, q.left), std::min(p.top, q.top), std::max(p.right, q.right),
-         std::max(p.bottom, q.bottom), look);
+         std::max(p.bottom, q.bottom), look.sum);
   }
   void snack(const Pose &pose) {
     if (!pose.snack)
@@ -550,17 +551,16 @@ struct Face {
 #ifdef ARDUINO
     paintMicros = micros() - start;
 #endif
-    uint32_t look = 2166136261u;
-    auto add = [&](int value) { look = (look ^ uint32_t(value)) * 16777619u; };
-    add(pose.index);
-    add(pose.lift);
+    Look look;
+    look.add(pose.index);
+    look.add(pose.lift);
     for (int value : pose.joint)
-      add(value);
+      look.add(value);
     if (pose.dragX || pose.dragY)
       for (int value : {pose.touchX, pose.touchY, pose.dragX, pose.dragY})
-        add(value);
+        look.add(value);
     note(Body, std::min(upper.left, lower.left), std::min(upper.top, lower.top),
-         std::max(upper.right, lower.right), std::max(upper.bottom, lower.bottom), look);
+         std::max(upper.right, lower.right), std::max(upper.bottom, lower.bottom), look.sum);
   }
 
   void draw(uint32_t ms, Mood mood, unsigned progress, const Pose &pose, const Dock &dock,
