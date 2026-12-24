@@ -43,6 +43,13 @@ class Settings:
             raise ValueError(f"language must be one of {', '.join(words.LANGUAGES)}")
         if self.source not in ("hooks", "t3"):
             raise ValueError("source must be hooks or t3")
+        for name in ("quiet", "command", "recognizer", "player"):
+            value = getattr(self, name)
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise ValueError(f'{name} must be a list like ["one", "two"]')
+        numbers = isinstance(self.place, list) and [v for v in self.place if type(v) in (int, float)]
+        if not numbers or len(numbers) != 2 or len(self.place) != 2 or abs(numbers[0]) > 90 or abs(numbers[1]) > 180:
+            raise ValueError("place needs latitude and longitude like [52.5, 13.4]")
         if not all(re.fullmatch(r"\d\d:\d\d-\d\d:\d\d", q) for q in self.quiet):
             raise ValueError('quiet needs times like "22:30-07:00"')
         self.home = Path(self.project).expanduser()

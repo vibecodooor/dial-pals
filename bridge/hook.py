@@ -43,9 +43,19 @@ def leave(name, data):
     os.replace(part, path)
 
 
+def known(name):
+    try:
+        return json.loads((FOLDER / f"{name}.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
 def event(agent, data):
     kind, session = data.get("hook_event_name"), safe(data["session_id"])
     helper = data.get("agent_id")
+    before = known(session)
+    asked = before.get("mood") == "ask"  # Somebody is wanted, for the chat itself or for one of its helpers.
+    ours = asked and before.get("helper") == helper
     if kind == "SessionEnd":
         for path in [f"{session}", *(p.stem for p in FOLDER.glob(f"{session}.*.json"))]:
             leave(path, None)
@@ -53,10 +63,22 @@ def event(agent, data):
         title = data.get("agent_type") or "helper"
         started = kind == "SubagentStart"
         leave(f"{session}.{safe(helper)}", {"parent": session, "title": title, "since": time.time()} if started else None)
-    elif kind in MOODS and not helper:
-        folder = Path(data.get("cwd") or ".").name
+        if ours and not started:
+            leave(session, before | {"mood": "work", "helper": None})
+    elif kind in MOODS:
+        if kind.startswith("PostToolUse"):
+            began = time.time() - (data.get("duration_ms") or 0) / 1000
+            if (helper or asked) and not (ours and began >= before["at"]):
+                return  # This tool ran beside the open question. It says nothing about the answer.
+        elif helper and kind != "PermissionRequest":
+            return
+        if kind == "Interrupt":
+            for path in FOLDER.glob(f"{session}.*.json"):  # The helpers stop without a word of their own.
+                leave(path.stem, None)
+        title = helper and before.get("title") or Path(data.get("cwd") or ".").name
         said = data.get("last_assistant_message") if kind == "Stop" else None
-        leave(session, {"agent": agent, "mood": MOODS[kind], "title": folder, "words": (said or "")[:4000]})
+        words = (said or "")[:4000]
+        leave(session, {"agent": agent, "mood": MOODS[kind], "title": title, "words": words, "helper": helper})
 
 
 def main():

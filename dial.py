@@ -36,10 +36,10 @@ def run(*args, **options):
 
 def python():
     """A Python of its own with the packages from requirements.txt, made on first use."""
-    home, wanted = BUILD / "venv", (ROOT / "requirements.txt").read_bytes()
+    home, wanted = BUILD / "venv", (ROOT / "requirements.txt").read_bytes() + sys.version.encode()
     exe, stamp = home / ("Scripts/python.exe" if os.name == "nt" else "bin/python"), home / "installed"
     if not stamp.exists() or stamp.read_bytes() != wanted:
-        run(sys.executable, "-m", "venv", home)
+        run(sys.executable, "-m", "venv", "--clear", home)
         run(exe, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", ROOT / "requirements.txt")
         stamp.write_bytes(wanted)
     return exe
@@ -47,7 +47,8 @@ def python():
 
 def hooks(agent):
     """The part of the agent's settings that makes it report to the dial."""
-    command = shlex.join([sys.executable, str(ROOT / "bridge/hook.py"), agent])
+    # An agent would take an error as a veto. It must work on when this folder is moved or gone.
+    command = shlex.join([sys.executable, str(ROOT / "bridge/hook.py"), agent]) + " || exit 0"
     hook = {"type": "command", "command": command, "timeout": 5}
     return json.dumps({"hooks": {event: [{"hooks": [hook]}] for event in EVENTS[agent].split()}}, indent=2)
 

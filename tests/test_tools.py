@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "preview")]
@@ -46,7 +47,13 @@ class HookSettingsTests(unittest.TestCase):
             self.assertEqual(list(found), events.split())
             for (group,) in found.values():
                 (hook,) = group["hooks"]
-                self.assertTrue(hook["command"].endswith(f"bridge/hook.py {agent}"))
+                self.assertIn(f"bridge/hook.py {agent}", hook["command"])
+
+    def test_a_project_that_is_gone_never_stops_an_agent(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(dial, "ROOT", Path(folder) / "gone"):
+            hook = json.loads(dial.hooks("claude"))["hooks"]["Stop"][0]["hooks"][0]
+        done = subprocess.run(hook["command"], shell=True, input=b"{}", capture_output=True, check=False)
+        self.assertEqual((done.returncode, done.stdout), (0, b""))
 
 
 if __name__ == "__main__":

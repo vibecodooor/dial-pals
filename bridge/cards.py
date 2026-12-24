@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass, field
 
 LONGEST = 1900  # Letters. The dial keeps 2400 bytes for each text.
+LABEL = 24  # Letters of a choice that fit on the dial.
 QUIET_ACTS = ("close", "keep", "show")  # Choices that do not send anything.
 
 
@@ -12,6 +13,10 @@ class Choice:
     label: str
     act: str
     target: object = None
+
+    @property
+    def long(self):
+        return len(spoken(self.label)) > LABEL
 
 
 @dataclass
@@ -27,6 +32,7 @@ class Card:
     part: int = 0
     given: dict = field(default_factory=dict)
     pages: list = field(default_factory=list)  # Title and text for every choice, if they differ.
+    reply: object = None  # The answer this page shows, if it came from a chat.
 
     @property
     def choice(self):
@@ -38,7 +44,13 @@ class Card:
     def face(self):
         """Title, text and highlighted choice as the dial shows them."""
         title, body = self.pages[self.index] if self.pages else (self.title, self.body)
-        return clip(title, 28), trim(body), clip(self.choice.label, 24)
+        return clip(title, 28), trim(body), self.label()
+
+    def label(self):
+        """Two choices that start alike are cut in the middle, so that they look different."""
+        full, short = spoken(self.choice.label), clip(self.choice.label, LABEL)
+        twins = [c for c in self.choices if clip(c.label, LABEL) == short and spoken(c.label) != full]
+        return f"{full[:LABEL // 2 - 1].rstrip()}…{full[-LABEL // 2:].lstrip()}" if twins else short
 
     def manner(self):
         """Read or choose, the number of choices, and whether this one sends something."""

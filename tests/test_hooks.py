@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -12,7 +13,7 @@ sys.path.insert(0, str(ROOT / "bridge"))
 import config
 import hooks
 from config import Settings
-from source import Reply, SourceError
+from source import SourceError
 
 
 class HookTests(unittest.TestCase):
@@ -73,6 +74,39 @@ class HookTests(unittest.TestCase):
         self.event("SessionEnd")
         self.assertEqual(list((self.home / "agents").glob("*.json")), [])
 
+    def test_a_question_of_a_helper_counts(self):
+        self.event("UserPromptSubmit")
+        self.event("SubagentStart", agent_id="h1", agent_type="Explore")
+        self.event("PermissionRequest", agent_id="h1", cwd="/tmp/elsewhere")
+        self.assertEqual(self.moods(), [("Claude", "shop", "ask", 1)])
+        self.event("PostToolUse")  # Another tool of the chat itself, which goes on beside it.
+        self.event("PostToolUse", agent_id="h2")
+        self.assertEqual(self.moods()[0][2], "ask")
+        self.event("PostToolUse", agent_id="h1", cwd="/tmp/elsewhere")
+        self.assertEqual(self.moods(), [("Claude", "shop", "work", 1)])
+        self.event("PermissionRequest", agent_id="h1")
+        self.event("SubagentStop", agent_id="h1")
+        self.assertEqual(self.moods(), [("Claude", "shop", "work", 0)])
+
+    def test_a_tool_that_ran_beside_a_question_does_not_answer_it(self):
+        self.event("PermissionRequest")
+        self.event("PostToolUse", duration_ms=60_000)
+        self.assertEqual(self.moods()[0][2], "ask")
+        self.event("PostToolUse", duration_ms=0)
+        self.assertEqual(self.moods()[0][2], "work")
+
+    def test_nothing_is_left_of_agents_that_are_gone(self):
+        self.event("UserPromptSubmit")
+        self.event("SubagentStart", agent_id="h1", agent_type="Explore")
+        self.event("Interrupt")
+        self.event("UserPromptSubmit")
+        self.assertEqual(self.moods(), [("Claude", "shop", "work", 0)])
+        self.event("PermissionRequest")  # Then its window is closed.
+        self.assertEqual(self.moods(later=3000)[0][2], "ask")
+        self.assertEqual(self.moods(later=4000)[0][2], "idle")
+        self.assertEqual(self.moods(later=20000), [])
+        self.assertEqual(list((self.home / "agents").glob("*")), [])
+
     def test_any_other_program(self):
         self.call("set", "Backup", "work", "Photos", "2026")
         self.assertEqual(self.moods(), [("Backup", "Photos 2026", "work", 0)])
@@ -95,12 +129,36 @@ class HookTests(unittest.TestCase):
         script = "import sys; print('You said', sys.stdin.read())"
         source = hooks.Hooks(Settings(command=[sys.executable, "-c", script]), self.home / "agents")
         self.assertTrue(source.talks)
+
+        def answers():
+            replies, end = [], time.monotonic() + 10
+            while not replies and time.monotonic() < end:
+                view = source.look(time.time())
+                replies += view.replies
+                time.sleep(0.01)
+            self.assertEqual(source.look(time.time()).replies, [])
+            return [(r.thread, r.status, r.text) for r in replies]
+
         self.assertEqual(source.ask("hello"), "assistant")
-        self.assertEqual(source.look(0).replies, [Reply("assistant", "completed", "You said hello")])
-        self.assertEqual(source.look(0).replies, [])
+        self.assertEqual(answers(), [("assistant", "completed", "You said hello")])
         source.command = [sys.executable, "-c", "raise SystemExit(1)"]
         source.ask("hello")
-        self.assertEqual(source.look(0).replies[0].status, "failed")
+        self.assertEqual(answers(), [("assistant", "failed", "")])
+        source.command = [str(self.home / "nothing here")]
+        with self.assertRaises(OSError):
+            source.ask("hello")
+        self.assertEqual(source.look(time.time()).sessions, [])
+
+    def test_others_are_seen_while_the_command_runs(self):
+        script = "import sys; sys.stdin.read()"
+        source = hooks.Hooks(Settings(command=[sys.executable, "-c", script]), self.home / "agents")
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        wait = source.wait
+        source.wait = lambda *args: gate.wait(10) and wait(*args)
+        source.ask("Tidy my notes")
+        self.event("PermissionRequest")
+        self.assertEqual([(s.title, s.mood) for s in source.look(time.time()).sessions], [("Tidy my notes", "work"), ("shop", "ask")])
 
 
 class ConfigTests(unittest.TestCase):
@@ -121,6 +179,11 @@ class ConfigTests(unittest.TestCase):
             ('{"language": "fr"}', "language"),
             ('{"source": "x"}', "source"),
             ('{"quiet": ["at night"]}', "quiet"),
+            ('{"quiet": "22:00-07:00"}', "quiet"),
+            ('{"place": "Berlin"}', "place"),
+            ('{"place": [52.5]}', "place"),
+            ('{"place": [520, 13]}', "place"),
+            ('{"command": "claude -p"}', "command"),
             ("{", "config.json"),
         ]:
             with self.assertRaises(SystemExit) as caught:

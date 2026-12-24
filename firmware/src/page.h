@@ -37,6 +37,8 @@ struct Page {
   explicit Page(Face &f) : face(f), glass(f) {}
 
   bool visible() const { return open || grow.x > .01f; }
+  // Which page of the computer somebody can see and answer, or 0.
+  int seen() const { return open && !waiting && kind != Kind::Listen ? id : 0; }
   bool accepts(uint32_t pressed) const { return open && int32_t(pressed - since) >= int32_t(grace); }
 
   // ---- What it says ----

@@ -12,6 +12,7 @@ import tempfile
 import threading
 import wave
 from array import array
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -46,8 +47,10 @@ class Recognizer:
         self.lock = threading.Lock()
 
     def __call__(self, pcm):
+        if not self.command:
+            raise OSError("No recognizer is set, see bridge/README.md")
         pcm, rms = level(pcm)
-        if rms < 3 or not self.command:
+        if rms < 3:
             return ""
         with self.lock, tempfile.TemporaryDirectory(prefix="dialpals-") as folder:
             audio = Path(folder) / "words.wav"
@@ -77,25 +80,35 @@ class Speaker:
         self.command = list(player) or next((p for p in PLAYERS if shutil.which(p[0])), None)
         self.settings = {"models": str(self.models), "pitch": pitch, "speed": speed}
         self.worker = self.player = self.folder = None
-        self.lock = threading.Lock()
+        self.pool = ThreadPoolExecutor(1)  # Its own, so that a stuck voice never holds up anything else.
 
     @property
     def ready(self):
         return bool(self.command) and (self.models.parent / "ready").exists()
 
-    def ask(self, job):
-        with self.lock:
-            if not self.worker or self.worker.poll() is not None:
-                self.worker = subprocess.Popen(
-                    [self.python, HERE / "speech.py", json.dumps(self.settings)],
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    text=True,
-                )
+    def order(self, text):
+        """Prepare a text without waiting for it."""
+        return self.pool.submit(self.prepare, text)
+
+    def ask(self, job, patience=90):
+        fresh = not self.worker or self.worker.poll() is not None
+        if fresh:
+            self.worker = subprocess.Popen(
+                [self.python, HERE / "speech.py", json.dumps(self.settings)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+        watch = threading.Timer(patience, self.worker.kill)
+        watch.start()
+        try:
+            if fresh:
                 self.worker.stdout.readline()
             self.worker.stdin.write(json.dumps(job) + "\n")
             self.worker.stdin.flush()
             return json.loads(self.worker.stdout.readline() or "null")
+        finally:
+            watch.cancel()
 
     def prepare(self, text):
         """Returns the sound file and one digit of loudness for every 40 ms, or nothing."""

@@ -166,7 +166,11 @@ bool command(const char *msg, char *reply, size_t size) {
       return false;
     snprintf(reply, size, "A1 DAY");
   } else if (char kind; sscanf(msg, "A1 SHOW %4d %c %2d %1d %c", &id, &kind, &count, &strong, &extra) == 4 &&
-             id > 0 && (kind == 'r' || kind == 'c') && !listening) {
+             id > 0 && (kind == 'r' || kind == 'c')) {
+    if (listening) { // The computer did not know yet. It brings the page again later.
+      snprintf(reply, size, "A1 SHOWN 0");
+      return true;
+    }
     page.count = count;
     page.strong = strong;
     if (page.show(id, kind == 'r' ? Page::Kind::Read : Page::Kind::Choose, texts, now)) {
@@ -177,9 +181,11 @@ bool command(const char *msg, char *reply, size_t size) {
     }
     activity = now;
     snprintf(reply, size, "A1 SHOWN %d", id);
-  } else if (!strcmp(msg, "A1 HIDE") && !listening) {
-    leave();
-    turns = touched = 0; // A second tap on the same page is not a tap beside him.
+  } else if (!strcmp(msg, "A1 HIDE")) {
+    if (!listening) { // Otherwise the page is gone already.
+      leave();
+      turns = touched = 0; // A second tap on the same page is not a tap beside him.
+    }
     snprintf(reply, size, "A1 HIDDEN");
   } else if (sscanf(msg, "A1 LANG %11s %c", code, &extra) == 1) {
     if (!speak(code))
@@ -270,7 +276,7 @@ void usb() {
         Wire.beginTransmission(addr);
         return Wire.endTransmission() == 0;
       };
-      Serial.printf("A1 INFO %u %u %d %d %u EAR PAGE\n", now, frames, probe(0x15), probe(0x5a),
+      Serial.printf("A1 INFO %u %u %d %d %u EAR PAGE SHOWN\n", now, frames, probe(0x15), probe(0x5a),
                     ESP.getFreeHeap());
     } else if (!strncmp(line.data, "A1 EAR ", 7)) {
       int saved;
@@ -294,8 +300,8 @@ void usb() {
     } else if (command(line.data, reply, sizeof(reply))) {
       Serial.println(reply);
     } else if (update(line.data)) {
-      Serial.printf("A1 OK %d %d %u %s %u\n", turns, touched,
-                    unsigned(mic.used & ~size_t(1)), mic.active ? "listen" : status->code, now);
+      Serial.printf("A1 OK %d %d %u %s %d\n", turns, touched, unsigned(mic.used & ~size_t(1)),
+                    mic.active ? "listen" : status->code, page.seen());
       turns = touched = 0;
     }
     // At a CDC ring wrap the last fragment can otherwise wait for the next command.

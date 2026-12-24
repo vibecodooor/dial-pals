@@ -3,8 +3,9 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -14,12 +15,12 @@ import bridge
 import day
 import t3
 import words
-from bridge import Bridge, Dial, FavoriteEar, read_clip
-from cards import LONGEST, clip, plain, trim
+from bridge import Boards, Bridge, Dial, FavoriteEar, read_clip
+from cards import LONGEST, Card, Choice, clip, plain, trim
 from config import Settings
 from source import Reply, Session, SourceError
 from speech import language, sentences
-from voice import feeling, level
+from voice import Speaker, feeling, level
 
 BERLIN = [52.5, 13.4]
 
@@ -201,6 +202,8 @@ class FakeDial:
             assert len(payload) == int(rest[1]) <= 2400
             self.texts[rest[0]] = payload.decode()
             answer = f"TXT {len(payload)}"
+        elif word == "SHOW" and self.mode == "listen":
+            answer = "SHOWN 0"
         elif word == "SHOW":
             if self.card != rest[0]:
                 self.turns = self.touch = 0
@@ -228,7 +231,9 @@ class FakeDial:
             self.clip, answer = b"", "CLEARED"
         else:
             self.state = " ".join([word, *rest])
-            answer = f"OK {self.turns} {self.touch} {len(self.clip)} {self.mode or word} 5"
+            if self.mode == "listen":
+                self.card = None  # The page for listening takes its place.
+            answer = f"OK {self.turns} {self.touch} {len(self.clip)} {self.mode or word} {self.card or 0}"
             self.turns = self.touch = 0
         self.reply = f"A1 {answer}\n".encode()
 
@@ -247,8 +252,10 @@ class FakeSpeaker:
     def __init__(self):
         self.log = []
 
-    def prepare(self, text):
-        return "sound", f"{len(text) % 10}90"
+    def order(self, text):
+        job = Future()
+        job.set_result(("sound", f"{len(text) % 10}90"))
+        return job
 
     def play(self, path):
         self.log.append("play")
@@ -310,12 +317,12 @@ class BridgeTests(Database):
             (bridge.time, "monotonic", lambda: self.now),
             (bridge.time, "time", lambda: START + self.now - 1000),
             (day, "idle_seconds", lambda: self.idle),
-            (Bridge, "copy", staticmethod(self.copied.append)),
+            (Bridge, "copy", staticmethod(lambda text: self.copied.append(text) or self.clipboard)),
         ]:
             patcher = patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.idle = 0
+        self.idle, self.clipboard = 0, True
         self.dev, self.pool = FakeDial(), Direct()
         self.addCleanup(self.pool.pool.shutdown)
         self.path = Path(folder.name) / "assistant"
@@ -552,6 +559,41 @@ class BridgeTests(Database):
         self.tap()
         self.assertEqual(self.answers, [])
 
+    def test_a_tap_counts_only_for_a_page_he_can_see(self):
+        self.turn(1)
+        self.talk()
+        self.dev.card, self.dev.touch = None, 1  # The dial had closed it while the computer slept.
+        self.step()
+        self.assertEqual((self.sent, self.dev.texts["b"], self.dev.card is not None), ([], self.words, True))
+        self.tap()
+        self.assertEqual(self.sent, [("b", self.words)])
+
+    def test_long_answers_can_be_told_apart(self):
+        now, later = "Delete the old database now", "Delete the old database later"
+        self.ask("b", question("What next?", now, later, "Wait"))
+        self.step(2)
+        self.assertEqual((self.dev.texts["b"], self.dev.texts["c"]), (f"“{now}” What next?", "Delete the…database now"))
+        self.turn(1)
+        self.assertEqual((self.dev.texts["b"], self.dev.texts["c"]), (f"“{later}” What next?", "Delete the…tabase later"))
+        self.turn(1)
+        self.assertEqual((self.dev.texts["b"], self.dev.texts["c"]), ("What next?", "Wait"))
+        self.turn(-1)
+        self.tap()
+        self.assertEqual(self.answers, [("q1", {"What next?": later})])
+
+    def test_a_page_that_comes_while_he_begins_to_listen_comes_again(self):
+        self.ask("b", question("Color?", "Green"))
+        self.dev.mode, self.dev.clip = "listen", b""
+        self.step(2)
+        self.assertIsNone(self.dev.card)
+        self.dev.mode, self.dev.clip = None, bytes(8000)
+        self.step()
+        self.settle()
+        self.assertEqual((self.dev.texts["t"], self.dev.texts["b"]), ("To whom?", self.words))
+        self.tap()
+        self.step(2)
+        self.assertEqual(self.dev.texts["b"], "Color?")
+
     def test_thrown_away_page_stays_away_until_he_is_tapped(self):
         self.ask("b", question("Color?", "Green"))
         self.step(2)
@@ -582,6 +624,16 @@ class BridgeTests(Database):
         self.assertEqual(self.dev.manner, ["r", "1", "0"])
         self.talk()  # Talking to the page answers that chat.
         self.assertEqual(self.dev.texts["c"], "Second chat")
+
+    def test_an_open_reply_comes_back_after_the_cable(self):
+        self.bridge.replies.append(Reply("b", "completed", "All green."))
+        self.step(2)
+        self.assertEqual(self.dev.texts["b"], "All green.")
+        with patch("builtins.print"):
+            self.bridge.attach(FakeDial())
+            self.bridge.attach(self.dev)
+        self.step(20)
+        self.assertEqual((self.bridge.card.kind, self.dev.texts["b"]), ("reply", "All green."))
 
     def test_pages_wait_for_him_to_come_back(self):
         self.idle = 2000
@@ -670,6 +722,52 @@ class BridgeTests(Database):
         self.tap()
         self.assertTrue(self.sent[0][1].endswith("Please tidy up but delete nothing."))
 
+    def test_talking_again_keeps_the_chosen_chat(self):
+        for clicks, chosen in ((2, "Second chat"), (-2, "New chat"), (-1, "Just copy")):
+            self.talk()
+            self.turn(clicks)
+            for _ in range(2):
+                self.talk()
+                self.assertEqual(self.dev.texts["c"], chosen)
+            self.bridge.close()
+
+    def test_words_survive_a_cable_that_fails_while_he_listens(self):
+        self.words = "First part"
+        self.talk()
+        self.words = "and the second"
+        self.dev.mode, self.dev.clip = "listen", b""
+        self.speaking(1)
+        self.dev.mode, self.dev.read = None, lambda size: b""
+        self.dev.clip += bytes(8000)
+        with self.assertRaises(OSError):
+            self.step()
+        with patch("builtins.print"):
+            self.bridge.attach(self.dev)
+        self.assertEqual(self.copied, ["First part and the second"])
+
+    def test_words_on_the_glass_count_when_the_last_try_fails(self):
+        def broken(clip):
+            raise OSError("gone")
+
+        self.dev.mode, self.dev.clip = "listen", b""
+        self.speaking(1)
+        self.bridge.recognize = broken
+        self.dev.mode = None
+        self.step()
+        self.settle()
+        self.assertEqual(self.dev.texts["b"], self.words)
+        self.bridge.close()
+        self.talk()
+        self.assertTrue(self.dev.state.startswith("fail "))
+
+    def test_no_clipboard_is_not_called_copied(self):
+        for works, code in ((True, "copied "), (False, "fail ")):
+            self.clipboard = works
+            self.talk()
+            self.turn(-1)
+            self.tap()
+            self.assertTrue(self.dev.state.startswith(code), self.dev.state)
+
     def test_recording_thrown_away_brings_the_page_back(self):
         self.ask("b", question("Color?", "Green"))
         self.step(2)
@@ -695,12 +793,9 @@ class BridgeTests(Database):
         self.step(2, count=2)
         self.assertEqual(self.speaker.log, [])
         self.dev.touch = 3
-        self.step()
-        self.pool.last.exception(5)
-        self.step()
+        self.step(count=2)
         self.assertEqual((self.speaker.log, self.dev.texts["v"], self.dev.voice), (["play"], "690", 2))
         self.tap()  # The next question is read as well.
-        self.pool.last.exception(5)
         self.step()
         self.assertEqual(self.speaker.log, ["play", "stop", "play"])
         self.dev.touch = 3
@@ -714,13 +809,22 @@ class BridgeTests(Database):
         self.step(2, count=3)
         self.assertEqual(self.speaker.log, [])
 
+    def test_a_missing_player_does_not_cut_the_cable(self):
+        def missing(path):
+            raise FileNotFoundError(path)
+
+        self.speaker.play = missing
+        self.ask("b", question("Color?", "Green"))
+        self.step(2)
+        self.dev.touch = 3
+        self.step(count=3)
+        self.assertEqual((self.dev.voice, self.dev.texts["b"]), (1, "Color?"))
+
     def test_talking_stops_his_voice(self):
         self.ask("b", question("Color?", "Green"))
         self.step(2)
         self.dev.touch = 3
-        self.step()
-        self.pool.last.exception(5)
-        self.step()
+        self.step(count=2)
         self.dev.mode = "listen"
         self.step()
         self.assertEqual(self.speaker.log, ["play", "stop"])
@@ -752,8 +856,37 @@ class CardTests(unittest.TestCase):
         self.assertEqual(clip("x" * 30, 10), "x" * 9 + "…")
         self.assertEqual(clip("Moldau → Hârșova", 40), "Moldau - Hârșova")
 
+    def test_chats_that_start_alike_look_different(self):
+        names = ("Quarterly report for the board", "Quarterly report for the bank", "Short")
+        card = Card("draft", "", "", [Choice(n, "send", n) for n in names], 0)
+        labels = []
+        for _ in names:
+            labels.append(card.label())
+            card.turn(1)
+        self.assertEqual(labels, ["Quarterly r…or the board", "Quarterly r…for the bank", "Short"])
+
+    def test_only_letters_the_dial_accepts_name_an_agent(self):
+        him = Dial()
+        for name, shown in (("my-backup", "mybackup"), ("Übersicht 2", "bersicht2"), ("x" * 40, "x" * 15), ("→", "Agent")):
+            him.refresh([Session("a", name, "work")], 0)
+            self.assertEqual(him.state(), f"work 1 1 {shown}")
+
 
 class VoiceTests(unittest.TestCase):
+    def test_a_stuck_voice_is_ended(self):
+        with tempfile.TemporaryDirectory() as folder:
+            speaker = Speaker(Path(folder), ["true"])
+            speaker.python = Path(folder) / "python"
+            speaker.python.write_text("#!/bin/sh\nexec sleep 30\n")
+            speaker.python.chmod(0o700)
+            began = time.monotonic()
+            try:
+                self.assertIsNone(speaker.ask({}, patience=0.3))
+            except OSError:
+                pass  # It was gone before the text arrived.
+            self.assertLess(time.monotonic() - began, 5)
+            speaker.worker.communicate()
+
     def test_language_and_feeling(self):
         self.assertEqual(language("Der Build ist fertig."), "de")
         self.assertEqual(language("The build is green and all tests passed."), "en")
@@ -795,6 +928,65 @@ class DayTests(unittest.TestCase):
 
 
 class CableTests(unittest.TestCase):
+    def test_other_boards_are_asked_once(self):
+        class Board(FakeDial):
+            opened, name = 0, b""
+
+            def write(self, data):
+                self.reply = self.name
+
+            def reset_input_buffer(self):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            close = __exit__
+
+        port = type("Port", (), {"device": "/dev/x", "vid": 0x303A, "pid": 0x1001})
+        plugged, board, served = [port], Board(), []
+
+        def plug(*_, **__):
+            board.opened += 1
+            return board
+
+        def serve(dev):
+            served.append(dev)
+            raise bridge.PortError("unplugged")
+
+        ports = Boards()
+
+        def rounds(count):
+            for _ in range(count):
+                for found in ports.look():
+                    ports.visit(found, serve)
+
+        with (
+            patch.object(bridge.list_ports, "comports", lambda: plugged),
+            patch.object(bridge.serial, "Serial", plug),
+            patch("builtins.print"),
+        ):
+            rounds(3)
+            self.assertEqual((board.opened, served), (1, []))
+            plugged.clear()
+            rounds(1)
+            plugged.append(port)
+            board.name = b"A1 HELLO\n"
+            rounds(3)
+            self.assertEqual((board.opened, served), (2, []))
+            plugged.clear()
+            rounds(1)
+            plugged.append(port)
+            board.name = b"A1 PALS 1 Olive\n"
+            rounds(3)
+            self.assertEqual((board.opened, len(served)), (5, 3))
+            board.name = b""  # Known, but silent for a moment.
+            rounds(3)
+            self.assertEqual(board.opened, 8)
+
     def test_silence(self):
         self.assertEqual(level(bytes(8000)), (bytes(8000), 0))
 

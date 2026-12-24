@@ -23,6 +23,12 @@ from source import SourceError
 from voice import Recognizer, Speaker
 from words import tell
 
+try:
+    from termios import error as PortError  # Not an OSError, although it means the same.
+except ImportError:
+    PortError = OSError
+TROUBLE = (OSError, PortError, ValueError, subprocess.SubprocessError)
+
 LONGEST_CLIP = 1_920_000
 PIECE = 19_200  # Listen again after this many new bytes, 0.6 seconds.
 CARD_SECONDS = {"draft": 60, "ask": 180, "reply": 240, "helper": 60}
@@ -31,9 +37,31 @@ CARD_SECONDS = {"draft": 60, "ask": 180, "reply": 240, "helper": 60}
 # ---- The cable ----
 
 
-def boards():
-    """USB ports where a board of the right kind is plugged in."""
-    return [p.device for p in list_ports.comports() if (p.vid, p.pid) == (0x303A, 0x1001)]
+class Stranger(OSError):
+    """A board of the same kind that runs something else."""
+
+
+class Boards:
+    """USB ports worth a try. Opening a port can restart a board, so a stranger is asked only once."""
+
+    def __init__(self):
+        self.known, self.strangers = set(), set()
+
+    def look(self):
+        ports = [p.device for p in list_ports.comports() if (p.vid, p.pid) == (0x303A, 0x1001)]
+        self.strangers &= set(ports)  # Whatever was unplugged gets a new chance.
+        return [p for p in ports if p not in self.strangers]
+
+    def visit(self, port, serve):
+        try:
+            with connect(port) as dev:
+                self.known.add(port)
+                serve(dev)
+        except TROUBLE as error:
+            print("Link", type(error).__name__, error, flush=True)
+            if isinstance(error, Stranger) and port not in self.known:
+                self.strangers.add(port)
+                print(f"{port} is left alone until it is plugged in again.", flush=True)
 
 
 def request(dev, line, payload=b""):
@@ -54,9 +82,9 @@ def connect(path):
                 break
             except OSError:
                 if attempt == 3:
-                    raise
+                    raise Stranger("This board does not answer") from None
         if not name.startswith("PALS 1 "):
-            raise OSError("This board does not run Dial Pals")
+            raise Stranger("This board does not run Dial Pals")
         return dev
     except Exception:
         dev.close()
@@ -94,6 +122,7 @@ class Event:
     helper: int | None  # Which of the little ones was touched.
     length: int
     mode: str
+    page: int  # The page that can be seen, or 0.
 
 
 class Screen:
@@ -118,8 +147,10 @@ class Screen:
             self.card = self.card % 9999 + 1
         for slot, text in zip("tbc", card.face(), strict=True):
             self.write(slot, text)
-        if request(self.dev, f"SHOW {self.card} {card.manner()}") != f"SHOWN {self.card}":
+        reply = request(self.dev, f"SHOW {self.card} {card.manner()}")
+        if reply not in (f"SHOWN {self.card}", "SHOWN 0"):
             raise OSError("Card not accepted")
+        return reply != "SHOWN 0"  # He just started to listen, and nobody has seen this page.
 
     def hide(self):
         if request(self.dev, "HIDE") != "HIDDEN":
@@ -144,12 +175,13 @@ class Screen:
 
     def poll(self, state):
         reply = re.fullmatch(
-            r"OK (-?\d{1,3}) ([0-6]) (\d{1,7}) ([a-z]+) \d+", request(self.dev, state)
+            r"OK (-?\d{1,3}) ([0-6]) (\d{1,7}) ([a-z]+) (\d{1,4})", request(self.dev, state)
         )
         if not reply:
             raise OSError("Invalid event")
         turns, touch, length = map(int, reply.groups()[:3])
-        return Event(turns, touch == 1, touch == 2, touch == 3, touch - 4 if touch > 3 else None, length, reply[4])
+        helper = touch - 4 if touch > 3 else None
+        return Event(turns, touch == 1, touch == 2, touch == 3, helper, length, reply[4], int(reply[5]))
 
 
 # ---- What he remembers ----
@@ -226,7 +258,8 @@ class Dial:
             return f"{override or 'idle'} 0 0 Pal"
         i = self.index()
         session = self.items[i]
-        return f"{override or session.mood} {i + 1} {len(self.items)} {session.agent}"
+        agent = re.sub(r"[^A-Za-z0-9]", "", session.agent)[:15] or "Agent"  # The dial takes nothing else.
+        return f"{override or session.mood} {i + 1} {len(self.items)} {agent}"
 
 
 @dataclass(frozen=True)
@@ -283,10 +316,9 @@ class Bridge:
 
     def attach(self, dev):
         """Start over on a dial that was just plugged in. Unsent words and open answers are kept."""
-        if self.card and self.card.text:
-            self.copy(self.card.text)
+        self.shelve(self.live.words if self.live else "")
         self.dev, self.screen = dev, Screen(dev)
-        self.card = self.shown = None
+        self.shown = None
         self.listening, self.live = False, None
         self.hush()
         self.refresh_at = 0
@@ -349,10 +381,26 @@ class Bridge:
 
     # -- Cards
 
+    def present(self, card):
+        self.card = card
+        if not self.screen.show(card, fresh=True):
+            self.shelve()
+
+    def shelve(self, more=""):
+        """A page that cannot stay. Its words go to the clipboard, questions and answers come again later."""
+        card, self.card = self.card, None
+        if words := f"{card.text if card else ''} {more}".strip():
+            self.copy(words)
+        if card and card.request:
+            self.asked.discard(card.request.id)
+        if card and card.reply:
+            self.replies.insert(0, card.reply)
+
     def open(self, card):
         self.hush()
-        self.card = card
-        self.screen.show(card, fresh=True)
+        self.present(card)
+        if not self.card:
+            return
         print("Card", card.kind, len(card.choices), flush=True)
         if self.aloud and card.kind != "draft" and not self.settings.silent(datetime.now()):
             self.read()
@@ -373,6 +421,10 @@ class Bridge:
         question = request.questions[part]
         choices = [Choice(spoken(o) or "?", "answer", o) for o in question.options]
         choices.append(Choice(tell("on computer"), "show", request.thread))
+        pages = []
+        if any(c.long for c in choices):  # Then the text says all of it, before anybody taps.
+            title = self.title(request.thread)
+            pages = [(title, f"“{c.label}” {question.text}" if c.long else question.text) for c in choices]
         self.open(
             Card(
                 *("ask", self.title(request.thread), question.text, choices),
@@ -380,6 +432,7 @@ class Bridge:
                 request=request,
                 part=part,
                 given=given or {},
+                pages=pages,
             )
         )
 
@@ -387,7 +440,7 @@ class Bridge:
         text = reply.text if reply.status == "completed" else ""
         body = plain(text) if spoken(text) else tell("failed")
         title = self.name if reply.thread == self.source.assistant else self.title(reply.thread)
-        self.open(Card("reply", title, body, [self.further(reply.thread)], self.until("reply", now)))
+        self.open(Card("reply", title, body, [self.further(reply.thread)], self.until("reply", now), reply=reply))
 
     def further(self, thread):
         return Choice(tell("open"), "show", thread) if self.source.opens else Choice(tell("fine"), "close")
@@ -425,10 +478,12 @@ class Bridge:
             rest = [c for c in chats if c not in first]
             fresh = [Choice(tell("new chat"), "new")] if self.source.chats else []
             choices = [*first, *pal, *rest, *fresh, Choice(tell("copy"), "keep")]
+        index = next((i for i, c in enumerate(choices) if c.act == aim.act), 0)
         origin = aim.card
         self.open(
             Card(
                 *("draft", title, words, choices, self.until("draft", now)),
+                index=index,
                 text=words,
                 request=origin.request if origin else None,
                 part=origin.part if origin else 0,
@@ -482,22 +537,27 @@ class Bridge:
 
     @staticmethod
     def copy(text):
+        """Returns whether the words are on the clipboard now."""
+        env = dict(os.environ, LC_CTYPE="UTF-8")
         for command in (["pbcopy"], ["wl-copy"], ["xclip", "-selection", "clipboard"], ["clip.exe"]):
             if shutil.which(command[0]):
-                env = dict(os.environ, LC_CTYPE="UTF-8")
-                subprocess.run(command, input=text.encode(), check=False, timeout=2, env=env)
-                return
+                try:
+                    subprocess.run(command, input=text.encode(), check=True, timeout=2, env=env)
+                    return True
+                except (OSError, subprocess.SubprocessError) as error:
+                    print("Could not copy", type(error).__name__, flush=True)
+        return False
 
     def keep(self, text, now):
-        self.copy(text)
-        self.flash("copied")
+        self.flash("copied" if self.copy(text) else "fail")
 
     def target(self, now):
         card = self.card
         if card and card.kind == "ask":
             return Aim("answer", card=card)
-        if card and card.kind == "draft":
-            return self.aim
+        if card and card.kind == "draft":  # More words for the same draft. The choice stays as it is.
+            act, target = card.choice.act, card.choice.target
+            return self.aim if card.request else Aim(act, target if act == "send" else None)
         thread = None
         if card and card.kind == "reply":
             thread = card.choice.target
@@ -518,13 +578,18 @@ class Bridge:
         if before:
             return self.draft(before, aim, time.monotonic())
         if card:
-            self.card = card
-            self.screen.show(card, fresh=True)
+            self.present(card)
             return self.flash("quiet")
         self.close()
         if aim.card and aim.card.request:
             self.asked.discard(aim.card.request.id)
         self.flash("quiet")
+
+    def missed(self, said, aim, before, card):
+        """The recognizer failed at the end. What it understood on the way still counts."""
+        self.heard(said, aim, before, card)
+        if not said:
+            self.flash("fail")
 
     def abandon(self):
         """Nobody waits for the words any more. The page from before comes back."""
@@ -556,9 +621,11 @@ class Bridge:
     # -- His voice
 
     def read(self):
-        self.reading = self.pool.submit(self.speaker.prepare, self.card.face()[1])
+        self.reading = self.speaker.order(self.card.face()[1])
 
     def hush(self):
+        if self.reading:
+            self.reading.cancel()
         self.reading = None
         self.speaker.stop()
 
@@ -570,7 +637,10 @@ class Bridge:
         result = None if job.exception() else job.result()
         if result and self.card:
             path, beats = result
-            self.speaker.play(path)
+            try:
+                self.speaker.play(path)
+            except OSError as error:
+                return print("The player does not start:", error, flush=True)
             self.screen.voice(2, beats)
 
     def toggle(self):
@@ -600,7 +670,7 @@ class Bridge:
                 *(OSError, ValueError, KeyError, sqlite3.Error),
                 *(SourceError, subprocess.SubprocessError),
             ) as exc:
-                print("Problem", type(exc).__name__, flush=True)
+                print("Problem", type(exc).__name__, exc, flush=True)
                 failed()
             else:
                 done(result)
@@ -645,22 +715,25 @@ class Bridge:
         self.listening = event.mode == "listen"
         if self.listening:
             return self.listen(event, now)
-        live, self.live = self.live, None
         if event.length and not self.jobs:
-            aim, card, self.card = self.aim, self.card, None
-            clip_bytes = bytes(read_clip(self.dev, live.clip if live else bytearray(), event.length))
+            live, card = self.live or Live(now), self.card
+            aim = self.aim if self.live else self.target(now)
+            clip_bytes = bytes(read_clip(self.dev, live.clip, event.length))
+            self.live = self.card = None  # Not earlier. When the cable fails, attach() still finds the words.
             before = card.text if card and card.kind == "draft" else ""  # More words for the same draft.
             job = self.run(
                 lambda: self.recognize(clip_bytes),
                 lambda words: self.heard(words, aim, before, card),
-                lambda: self.unheard(aim, before, card),
+                lambda: self.missed(live.words, aim, before, card),
             )
             self.hearing = card, job
             return
+        self.live = None
         if event.away and not self.card and self.hearing and self.hearing[1] in self.jobs:
             return self.abandon()
-        if live and self.card:  # The recording was thrown away. The page under it comes back.
-            return self.open(self.card)
+        if self.card and event.page != self.screen.card and not event.away and not event.length:
+            # The recording over it was thrown away, or the dial had heard nothing from here for a while.
+            return self.open(self.card)  # A tap was not meant for a page that nobody could see.
         if event.aloud:
             return self.toggle()
         if self.card:
@@ -693,7 +766,7 @@ class Bridge:
 
 def serve(dev, bridge, ear):
     flags = request(dev, "INFO").split()[6:]
-    if "PAGE" not in flags:
+    if "SHOWN" not in flags:
         raise OSError("Install the current firmware")
     bridge.attach(dev)
     while True:
@@ -714,16 +787,14 @@ def main():
     else:
         source = Hooks(settings, STATUS)
     speaker = Speaker(Path(settings.voice).expanduser() if settings.voice else FOLDER / "voice", settings.player)
-    ear = FavoriteEar(FOLDER / "ear")
+    ear, ports = FavoriteEar(FOLDER / "ear"), Boards()
+    if not settings.recognizer:
+        print("No recognizer is set, so he cannot understand what you say. See bridge/README.md.", flush=True)
     with ThreadPoolExecutor(max_workers=4) as pool:
         bridge = Bridge(pool, settings, source, Recognizer(settings.recognizer), speaker)
         while True:
-            for port in boards():
-                try:
-                    with connect(port) as dev:
-                        serve(dev, bridge, ear)
-                except (OSError, ValueError, subprocess.SubprocessError) as error:
-                    print("Link", type(error).__name__, error, flush=True)
+            for port in ports.look():
+                ports.visit(port, lambda dev: serve(dev, bridge, ear))
             time.sleep(3)
 
 
