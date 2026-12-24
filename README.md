@@ -2,6 +2,8 @@
 
 A little character on your desk that shows what your coding agents are doing. It lives on a round knob with a touch display.
 
+![Ringo the red panda and Olive the owl wave](docs/pals.jpg)
+
 <p align="center">
   <img src="docs/ringo.webp" width="300" alt="Ringo the red panda thinks, jumps for joy and gets his head stroked">
   <img src="docs/olive.webp" width="300" alt="Olive the owl asks a question, gets an answer and listens to a new task">
