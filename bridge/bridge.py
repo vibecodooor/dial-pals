@@ -41,16 +41,22 @@ class Stranger(OSError):
     """A board of the same kind that runs something else."""
 
 
+class Silence(OSError):
+    """A board that does not answer. It may still be starting."""
+
+
 class Boards:
-    """USB ports worth a try. Opening a port can restart a board, so a stranger is asked only once."""
+    """USB ports worth a try. Opening a port can restart a board, so nobody's other project is asked again and again."""
+
+    ROUNDS = 3  # So often a silent board is asked.
 
     def __init__(self):
-        self.known, self.strangers = set(), set()
+        self.known, self.tries = set(), {}
 
     def look(self):
         ports = [p.device for p in list_ports.comports() if (p.vid, p.pid) == (0x303A, 0x1001)]
-        self.strangers &= set(ports)  # Whatever was unplugged gets a new chance.
-        return [p for p in ports if p not in self.strangers]
+        self.tries = {p: n for p, n in self.tries.items() if p in ports}  # Whatever was unplugged gets a new chance.
+        return [p for p in ports if self.tries.get(p, 0) < self.ROUNDS]
 
     def visit(self, port, serve):
         try:
@@ -59,8 +65,10 @@ class Boards:
                 serve(dev)
         except TROUBLE as error:
             print("Link", type(error).__name__, error, flush=True)
-            if isinstance(error, Stranger) and port not in self.known:
-                self.strangers.add(port)
+            if port in self.known or not isinstance(error, (Stranger, Silence)):
+                return
+            self.tries[port] = self.ROUNDS if isinstance(error, Stranger) else self.tries.get(port, 0) + 1
+            if self.tries[port] >= self.ROUNDS:
                 print(f"{port} is left alone until it is plugged in again.", flush=True)
 
 
@@ -82,7 +90,7 @@ def connect(path):
                 break
             except OSError:
                 if attempt == 3:
-                    raise Stranger("This board does not answer") from None
+                    raise Silence("This board does not answer") from None
         if name == "EMPTY":
             raise OSError("There is no whole character on the dial. Run dial.py flash again")
         if not name.startswith("PALS 1 "):

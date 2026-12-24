@@ -969,23 +969,23 @@ class CableTests(unittest.TestCase):
             patch.object(bridge.serial, "Serial", plug),
             patch("builtins.print"),
         ):
-            rounds(3)
-            self.assertEqual((board.opened, served), (1, []))
+            rounds(6)  # It may still be starting, so silence gets three chances.
+            self.assertEqual((board.opened, served), (3, []))
             plugged.clear()
             rounds(1)
             plugged.append(port)
             board.name = b"A1 HELLO\n"
             rounds(3)
-            self.assertEqual((board.opened, served), (2, []))
+            self.assertEqual((board.opened, served), (4, []))
             plugged.clear()
             rounds(1)
             plugged.append(port)
             board.name = b"A1 PALS 1 Olive\n"
             rounds(3)
-            self.assertEqual((board.opened, len(served)), (5, 3))
-            board.name = b""  # Known, but silent for a moment.
-            rounds(3)
-            self.assertEqual(board.opened, 8)
+            self.assertEqual((board.opened, len(served)), (7, 3))
+            board.name = b""  # Known, but silent for a while.
+            rounds(6)
+            self.assertEqual(board.opened, 13)
 
     def test_silence(self):
         self.assertEqual(level(bytes(8000)), (bytes(8000), 0))

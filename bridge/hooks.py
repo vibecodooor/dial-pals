@@ -1,6 +1,8 @@
 """Agents that report through bridge/hook.py. Words go to a command of your choice and its answer comes back."""
 
 import json
+import queue
+import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -16,7 +18,9 @@ class Hooks(Source):
     def __init__(self, settings, folder):
         self.folder, self.command, self.home = folder, settings.command, settings.home
         self.talks = bool(settings.command)
-        self.running, self.answers = [], []
+        self.words, self.running, self.answers = queue.Queue(), [], []
+        if self.talks:
+            threading.Thread(target=self.work, daemon=True).start()
 
     def files(self, now):
         for path in self.folder.glob("*.json") if self.folder.exists() else ():
@@ -44,7 +48,7 @@ class Hooks(Source):
                 chats[name] = data, age
         for name, (data, age) in sorted(chats.items(), key=lambda c: (c[1][0]["mood"] != "ask", c[1][0]["mood"] != "work", c[1][1])):
             mood = data["mood"]
-            if mood in ("done", "error") and age > FRESH or mood in ("work", "ask") and age > STUCK:
+            if mood in ("done", "error") and age > FRESH or mood == "work" and age > STUCK:
                 mood = "idle"
             ended = 0 if data["mood"] in ("work", "ask") else int(data["at"])
             crew = helpers.get(name, []) if not ended else []
@@ -54,22 +58,28 @@ class Hooks(Source):
         return view
 
     def ask(self, text):
-        """Starts the command. It may take minutes, and until then it is one more chat at work."""
+        """The command may take minutes. Until it has answered, it is one more chat at work."""
         if not self.command:
             raise SourceError("No command")
-        pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL}
-        job = subprocess.Popen(self.command, **pipes, text=True, cwd=self.home)
-        self.assistant = "assistant"
+        if not shutil.which(self.command[0]) and not (self.home / self.command[0]).exists():
+            raise SourceError(f"{self.command[0]} not found")
         self.running.append(text)
-        threading.Thread(target=self.wait, args=(job, text), daemon=True).start()
+        self.words.put(text)
+        self.assistant = "assistant"
         return self.assistant
 
-    def wait(self, job, text):
-        said = ""
+    def work(self):
+        """One after another, because the next words may continue the same conversation."""
+        while True:
+            text = self.words.get()
+            self.answers.append(Reply("assistant", *self.run(text)))
+            self.running.remove(text)
+
+    def run(self, text):
+        pipes = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL}
         try:
-            said = job.communicate(text, timeout=PATIENCE)[0].strip()
+            done = subprocess.run(self.command, input=text, text=True, check=False, timeout=PATIENCE, cwd=self.home, **pipes)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print("The command failed", type(error).__name__, flush=True)
-            job.kill()
-        self.answers.append(Reply(self.assistant, "failed" if job.wait() else "completed", said))
-        self.running.remove(text)
+            return "failed", ""
+        return "failed" if done.returncode else "completed", done.stdout.strip()

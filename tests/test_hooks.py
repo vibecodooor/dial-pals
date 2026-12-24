@@ -101,9 +101,9 @@ class HookTests(unittest.TestCase):
         self.event("Interrupt")
         self.event("UserPromptSubmit")
         self.assertEqual(self.moods(), [("Claude", "shop", "work", 0)])
-        self.event("PermissionRequest")  # Then its window is closed.
-        self.assertEqual(self.moods(later=3000)[0][2], "ask")
         self.assertEqual(self.moods(later=4000)[0][2], "idle")
+        self.event("PermissionRequest")  # Somebody may be away for hours. The question waits.
+        self.assertEqual(self.moods(later=14000)[0][2], "ask")
         self.assertEqual(self.moods(later=20000), [])
         self.assertEqual(list((self.home / "agents").glob("*")), [])
 
@@ -145,20 +145,33 @@ class HookTests(unittest.TestCase):
         source.ask("hello")
         self.assertEqual(answers(), [("assistant", "failed", "")])
         source.command = [str(self.home / "nothing here")]
-        with self.assertRaises(OSError):
+        with self.assertRaises(SourceError):
             source.ask("hello")
         self.assertEqual(source.look(time.time()).sessions, [])
 
     def test_others_are_seen_while_the_command_runs(self):
-        script = "import sys; sys.stdin.read()"
-        source = hooks.Hooks(Settings(command=[sys.executable, "-c", script]), self.home / "agents")
-        gate = threading.Event()
+        source = hooks.Hooks(Settings(command=[sys.executable]), self.home / "agents")
+        gate, log = threading.Event(), []
         self.addCleanup(gate.set)
-        wait = source.wait
-        source.wait = lambda *args: gate.wait(10) and wait(*args)
+
+        def run(text):
+            log.append(f"begin {text}")
+            gate.wait(10)
+            log.append(f"end {text}")
+            return "completed", text
+
+        source.run = run
         source.ask("Tidy my notes")
+        source.ask("Then stop")
         self.event("PermissionRequest")
         self.assertEqual([(s.title, s.mood) for s in source.look(time.time()).sessions], [("Tidy my notes", "work"), ("shop", "ask")])
+        gate.set()
+        replies, end = [], time.monotonic() + 10
+        while len(replies) < 2 and time.monotonic() < end:
+            replies += source.look(time.time()).replies
+            time.sleep(0.01)
+        self.assertEqual([r.text for r in replies], ["Tidy my notes", "Then stop"])
+        self.assertEqual(log, ["begin Tidy my notes", "end Tidy my notes", "begin Then stop", "end Then stop"])
 
 
 class ConfigTests(unittest.TestCase):
