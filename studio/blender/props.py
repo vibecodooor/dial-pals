@@ -102,7 +102,7 @@ def nightcap():
 
 def party():
     colors = [rgb(c) for c in ("#ffc83a", "#fff4e2", "#ff5a6a", "#fff4e2", "#22b8a6", "#fff4e2")]
-    height, wide, deep = 0.86, 0.400, 0.330
+    height, wide, deep = 0.60, 0.400, 0.330
     t, a = np.meshgrid(np.linspace(0, 1, 260), np.linspace(0, 2 * np.pi, 361), indexing="ij")
     r = (1 - t) * 0.985 + 0.015
     points = np.stack([np.cos(a) * r * wide, np.sin(a) * r * deep, t * height], -1)
