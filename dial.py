@@ -131,7 +131,7 @@ def backup(port, file):
     """Everything on the board, so that it can go back to the way it was."""
     if Path(file).exists():
         raise SystemExit(f"{file} already exists.")
-    esptool(port, "read-flash", "0", "0x1000000", file)
+    esptool(port, "--after", "watchdog-reset", "read-flash", "0", "0x1000000", file)
 
 
 def restore(port, file):

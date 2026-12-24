@@ -82,10 +82,11 @@ It draws straight into memory without a graphics library. Both cores share the w
 
 ## Good to know
 
-- The program was tested on one board, with one character built in (`dial.py build --cast`). Writing both characters into the data area with `--provision` is tested in the preview, not on a board yet.
+- The program was tested on one board, with one character built in (`dial.py build --cast`). `flash` puts both characters into the data area. That part ran in the preview, not on a board yet, so make a backup first.
 - The knob has no speaker. The voice comes out of your computer or a Bluetooth speaker connected to it.
 - The bridge runs on macOS. Linux should work, but nobody has tried it. Your presence at the computer is only noticed on macOS.
-- Nothing leaves your computer. The dial has no Wi-Fi or Bluetooth turned on.
+- The dial talks to your computer over the cable only, Wi-Fi and Bluetooth stay off. Your words and the answers go to the agent or the command you chose, and to nobody else. The voice runs on your computer.
+- The hooks were tried with real Claude Code sessions. For Codex they follow its documentation and still wait for a real session.
 
 ## Development
 

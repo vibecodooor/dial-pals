@@ -72,7 +72,7 @@ def unpack(url, folder):
 
 def main():
     home = Path(sys.argv[1]).expanduser() if sys.argv[1:] else FOLDER / "voice"
-    if len(str(home)) > 100:
+    if len(str(home)) > 90:
         raise SystemExit("The voice needs a folder with a shorter path, eSpeak cannot open long ones.")
     for name, (url, digest) in FILES.items():
         fetch(url, home / "models" / name, digest)
