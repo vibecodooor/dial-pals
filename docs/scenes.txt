@@ -1,0 +1,39 @@
+A1 LANG en
+host A1 home 0 0 Pal
+A1 DAY 700 464 965 1 0 1 2
+wait 2500
+shot
+A1 DAY 1000 464 965 0 0 1 2
+host A1 work 1 3 Codex
+wait 1500
+shot
+A1 DAY 720 464 965 0 2 1 2
+host A1 ask 1 3 Codex
+wait 1400
+shot
+host A1 done 1 3 Codex
+wait 700
+shot
+host A1 error 1 3 Codex
+wait 1500
+shot
+host A1 idle 1 3 Codex
+A1 DAY 700 360 1200 2 0 1 0
+wait 4000
+touch 180 120 400
+touch 190 130 400
+touch 170 130 400
+touch 180 120 900
+shot
+wait 2500
+touch 330 60 60
+wait 500
+shot
+A1 DAY 1130 464 965 0 7 1 3
+wait 1200
+shot
+A1 DAY 100 464 965 0 0 0 0
+wait 95000
+shot
+wait 22000
+shot

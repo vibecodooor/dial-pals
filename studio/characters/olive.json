@@ -1,0 +1,12 @@
+{
+  "id": "olive",
+  "name": "Olive",
+  "ears": "upright",
+  "pictures": "../../build/cast/owl",
+  "props": "../../build/cast/props",
+  "helpers": [
+    "chick-cream",
+    "chick-pink",
+    "chick-mint"
+  ]
+}

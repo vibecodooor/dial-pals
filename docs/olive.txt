@@ -1,0 +1,31 @@
+A1 LANG en
+A1 DAY 1150 464 965 0 4 1 1
+host A1 work 1 2 Codex
+wait 3000
+film
+wait 600
+TXT t Web shop
+TXT b All 214 tests are green. Should I publish the new page now?
+TXT c Yes, go
+host A1 ask 1 2 Codex
+A1 SHOW 1 c 3 1
+wait 2000
+TXT c Later
+A1 SHOW 1 c 3 1
+wait 900
+TXT c Yes, go
+A1 SHOW 1 c 3 1
+wait 1000
+A1 HIDE
+host A1 work 1 2 Codex
+wait 900
+touch 180 333 60
+wait 500
+TXT w Tell the
+wait 300
+TXT w Tell the shop team
+wait 300
+TXT w Tell the shop team the new
+wait 300
+TXT w Tell the shop team the new page is live
+wait 1200

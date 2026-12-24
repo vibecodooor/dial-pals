@@ -1,0 +1,75 @@
+"""Pages for the dial. The Mac decides what they say. The dial sets the text and turns the leaves."""
+
+import re
+from dataclasses import dataclass, field
+
+LONGEST = 1900  # Letters. The dial keeps 2400 bytes for each text.
+QUIET_ACTS = ("close", "keep", "show")  # Choices that do not send anything.
+
+
+@dataclass(frozen=True)
+class Choice:
+    label: str
+    act: str
+    target: object = None
+
+
+@dataclass
+class Card:
+    kind: str
+    title: str
+    body: str
+    choices: list[Choice]
+    until: float
+    index: int = 0
+    text: str = ""
+    request: object = None
+    part: int = 0
+    given: dict = field(default_factory=dict)
+    pages: list = field(default_factory=list)  # Title and text for every choice, if they differ.
+
+    @property
+    def choice(self):
+        return self.choices[self.index]
+
+    def turn(self, clicks):
+        self.index = (self.index + clicks) % len(self.choices)
+
+    def face(self):
+        """Title, text and highlighted choice as the dial shows them."""
+        title, body = self.pages[self.index] if self.pages else (self.title, self.body)
+        return clip(title, 28), trim(body), clip(self.choice.label, 24)
+
+    def manner(self):
+        """Read or choose, the number of choices, and whether this one sends something."""
+        kind = "r" if self.kind == "reply" else "c"
+        return f"{kind} {min(len(self.choices), 99)} {int(self.choice.act not in QUIET_ACTS)}"
+
+
+LETTERS = re.compile("[^ -~\u00a1-\u00ac\u00ae-\u017f\u0218-\u021b\u2013\u2014\u2018-\u201e\u2022\u2026\u20ac]")
+
+
+def spoken(text):
+    """Keep one line of letters that the dial's font can draw."""
+    text = text.replace("\u2192", "-").replace("\u2011", "-")
+    return re.sub(r"\s+", " ", LETTERS.sub(" ", text)).strip()
+
+
+def clip(text, limit):
+    text = spoken(text)
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def plain(markdown):
+    text = re.sub(r"```.*?(?:```|\Z)", " ", markdown, flags=re.DOTALL)
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"^\s*(?:#{1,6}|>|[-*+]|\|)\s*", "", text, flags=re.MULTILINE)
+    return spoken(re.sub(r"[*`|]+|__", "", text))
+
+
+def trim(text):
+    """Keep what fits into the memory of the dial. The rest is in the chat."""
+    text = clip(text, LONGEST)
+    while len(text.encode()) > 2300:
+        text = clip(text, len(text) - 100)
+    return text

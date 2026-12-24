@@ -1,0 +1,112 @@
+"""Listening and speaking, both on this computer.
+
+A program of your choice turns recordings into text. Tiny Voca reads answers aloud through whatever speaker the
+computer uses, a Bluetooth speaker for example."""
+
+import json
+import math
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import wave
+from array import array
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PLAYERS = (["afplay"], ["pw-play"], ["paplay"], ["aplay", "-q"], ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"])
+
+
+def level(pcm):
+    samples = array("h", pcm)
+    if len(samples) > 7200:
+        del samples[:1280]
+    center = round(sum(samples) / len(samples))
+    rms = math.sqrt(sum((s - center) ** 2 for s in samples) / len(samples))
+    gain = min(32.0, max(1.0, 2700 / max(1, rms)))
+    return array(
+        "h", (max(-32768, min(32767, round((s - center) * gain))) for s in samples)
+    ).tobytes(), round(rms)
+
+
+def tidy(text):
+    """Recognizers like to add time stamps and sounds in brackets."""
+    text = re.sub(r"\[[^\]]*\]|\((?:[a-zäöü ]+)\)|♪", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+class Recognizer:
+    """Runs the command from the settings. {wav} is the recording, 16 kHz mono."""
+
+    def __init__(self, command):
+        self.command = command
+
+    def __call__(self, pcm):
+        pcm, rms = level(pcm)
+        if rms < 3 or not self.command:
+            return ""
+        with tempfile.TemporaryDirectory(prefix="dialpals-") as folder:
+            audio = Path(folder) / "words.wav"
+            with wave.open(str(audio), "wb") as w:
+                w.setparams((1, 2, 16000, 0, "NONE", ""))
+                w.writeframes(pcm)
+            command = [str(Path(p).expanduser()) if p.startswith("~") else p.replace("{wav}", str(audio)) for p in self.command]
+            done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=True, timeout=60)
+        return tidy(done.stdout)
+
+
+def feeling(text):
+    """How he says it. The German voice knows these styles."""
+    lower = text.lower()
+    if re.search(r"\b(fehler|leider|kaputt|fehlgeschlagen|nicht geklappt|failed|sorry)\b", lower):
+        return "empathetic"
+    if re.search(r"\b(fertig|geschafft|grün|läuft|erledigt|super|done|passed)\b", lower) or "!" in text:
+        return "happy"
+    return "warm"
+
+
+class Speaker:
+    """Keeps the voice loaded in its own process and plays one text at a time."""
+
+    def __init__(self, home, player=(), pitch=0.2, speed=1.05):
+        self.python, self.models = home / "venv/bin/python", home / "models"
+        self.command = list(player) or next((p for p in PLAYERS if shutil.which(p[0])), None)
+        self.settings = {"models": str(self.models), "pitch": pitch, "speed": speed}
+        self.worker = self.player = self.folder = None
+        self.lock = threading.Lock()
+
+    @property
+    def ready(self):
+        return bool(self.command) and (self.models.parent / "ready").exists()
+
+    def ask(self, job):
+        with self.lock:
+            if not self.worker or self.worker.poll() is not None:
+                self.worker = subprocess.Popen(
+                    [self.python, HERE / "speech.py", json.dumps(self.settings)],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    text=True,
+                )
+                self.worker.stdout.readline()
+            self.worker.stdin.write(json.dumps(job) + "\n")
+            self.worker.stdin.flush()
+            return json.loads(self.worker.stdout.readline() or "null")
+
+    def prepare(self, text):
+        """Returns the sound file and one digit of loudness for every 40 ms, or nothing."""
+        if not self.folder:
+            self.folder = tempfile.TemporaryDirectory(prefix="dialpals-")
+        path = Path(self.folder.name) / "say.wav"
+        result = self.ask({"text": text, "path": str(path), "style": feeling(text)})
+        return (path, "".join(map(str, result["mouth"]))) if result else None
+
+    def play(self, path):
+        self.stop()
+        self.player = subprocess.Popen([*self.command, path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def stop(self):
+        if self.player and self.player.poll() is None:
+            self.player.terminate()
+        self.player = None

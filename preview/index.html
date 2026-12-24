@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dial Pals</title>
+<style>
+  :root { color-scheme: dark; --ink: #f3ece4; --dim: #a99f97; --line: #3b3431; --on: #ff9d5c; font: 15px/1.45 ui-rounded, system-ui, sans-serif }
+  * { box-sizing: border-box }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #1d1917; color: var(--ink) }
+  main { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 56px; padding: 32px 20px }
+  #knob { width: min(440px, 92vw); aspect-ratio: 1; padding: 9%; border-radius: 50%; touch-action: none;
+    background: conic-gradient(#57504c, #2b2725, #6a625d, #2b2725, #57504c, #2b2725, #6a625d, #2b2725, #57504c);
+    box-shadow: 0 24px 60px #0009, inset 0 0 0 2px #0006 }
+  canvas { width: 100%; height: 100%; display: block; border-radius: 50%; background: #000; cursor: pointer }
+  form { width: min(330px, 92vw); display: grid; gap: 18px }
+  h1 { margin: 0; font-size: 26px; letter-spacing: -.02em }
+  p { margin: 4px 0 0; color: var(--dim) }
+  fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px }
+  legend { padding: 0; margin-bottom: 6px; color: var(--dim) }
+  label span, button { display: block; padding: 6px 13px; border: 1px solid var(--line); border-radius: 99px; background: none;
+    color: inherit; font: inherit; cursor: pointer }
+  label input { position: absolute; opacity: 0 }
+  input:checked + span { background: var(--on); border-color: var(--on); color: #26150a }
+  input:focus-visible + span, button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
+  button:hover, label span:hover { border-color: var(--dim) }
+  input[type=range] { width: 100%; accent-color: var(--on) }
+</style>
+<main>
+  <div id="knob"><canvas width="360" height="360" aria-label="The display"></canvas></div>
+  <form>
+    <div><h1>Dial Pals</h1><p>Click him, stroke his head, press long beside him. The mouse wheel or the arrow keys turn the knob.</p></div>
+    <fieldset id="cast"><legend>Who</legend></fieldset>
+    <fieldset id="mood"><legend>What the agent does</legend></fieldset>
+    <fieldset id="pages"><legend>What the computer sends</legend><button type="button" id="ask">A question</button><button type="button" id="answer">An answer</button></fieldset>
+    <fieldset><legend>Time of day <output id="clock"></output></legend><input type="range" id="minute" min="0" max="1439" aria-label="Time of day"></fieldset>
+    <fieldset id="season"><legend>Season</legend></fieldset>
+    <fieldset id="helpers"><legend>Little helpers</legend></fieldset>
+    <fieldset id="language"><legend>Language</legend></fieldset>
+  </form>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const now = new Date()
+function choices(id, options, chosen) {
+  for (const [value, text] of options) {
+    const label = document.createElement('label'), input = document.createElement('input'), span = document.createElement('span')
+    Object.assign(input, {type: 'radio', name: id, value, checked: value === chosen})
+    span.textContent = text
+    label.append(input, span)
+    $(id).append(label)
+  }
+}
+const picked = id => $(id).querySelector('input:checked').value
+const names = '{{names}}'.split(',')
+choices('cast', names.map(n => [n, n[0].toUpperCase() + n.slice(1)]), names[0])
+choices('mood', [['idle', 'Rests'], ['work', 'Works'], ['ask', 'Asks'], ['done', 'Is done'], ['error', 'Failed']], 'idle')
+choices('season', [['0', 'Winter'], ['1', 'Spring'], ['2', 'Summer'], ['3', 'Autumn'], ['x', 'Christmas']], String(Math.floor((now.getMonth() + 1) % 12 / 3)))
+choices('helpers', [['0', 'None'], ['1', 'One'], ['2', 'Two'], ['3', 'Three']], '1')
+choices('language', [['en', 'English'], ['de', 'Deutsch']], navigator.language.startsWith('de') ? 'de' : 'en')
+$('minute').value = now.getHours() * 60 + now.getMinutes()
+
+// A very small computer behind the dial. The real one is in bridge/.
+const lines = []
+let card = 0, page = null
+const send = (slot, text) => lines.push(`TXT ${slot} ${text}`)
+const words = {
+  en: {question: ['Web shop', 'All tests are green. Should I publish the new page now?', ['Yes, go', 'Later', 'Show me first']],
+    answer: ['Your Pal', 'The night build is through. All 212 tests passed, and the slow start is gone: it was the font that loaded twice. I also tidied up the old images, which makes the page a third smaller. One thing is left for you. The price list still shows last year, and I did not want to guess the new numbers.', ['Fine']],
+    said: 'Please tell the shop team that the new page is ready', draft: ['To whom?', ['Your Pal', 'Web shop', 'New chat']]},
+  de: {question: ['Webshop', 'Alle Tests sind grün. Soll ich die neue Seite jetzt veröffentlichen?', ['Ja, los', 'Später', 'Erst zeigen']],
+    answer: ['Dein Pal', 'Der Nachtbau ist durch. Alle 212 Tests laufen, und der langsame Start ist weg: Die Schrift wurde zweimal geladen. Die alten Bilder habe ich gleich aufgeräumt, dadurch ist die Seite ein Drittel kleiner. Eine Sache bleibt für dich. Die Preisliste zeigt noch das letzte Jahr, und die neuen Zahlen wollte ich nicht raten.', ['Alles klar']],
+    said: 'Sag bitte dem Shop-Team, dass die neue Seite fertig ist', draft: ['An wen?', ['Dein Pal', 'Webshop', 'Neuer Chat']]}}
+function show(kind, [title, text, options]) {
+  page = {kind, options, at: 0}
+  card = card % 9999 + 1
+  send('t', title); send('b', text); send('c', options[0])
+  lines.push(`A1 SHOW ${card} ${kind} ${options.length} ${+(kind === 'c')}`)
+}
+function hide() { page = null; lines.push('A1 HIDE') }
+const mine = () => words[picked('language')]
+$('ask').onclick = () => show('c', mine().question)
+$('answer').onclick = () => show('r', mine().answer)
+$('cast').onchange = () => lines.push(`A1 CAST ${picked('cast')}`)
+$('language').onchange = () => lines.push(`A1 LANG ${picked('language')}`)
+lines.push(`A1 LANG ${picked('language')}`)
+
+let heard = 0, listening = false
+function react([turns, touch, mode], ms) {
+  if (mode === 'listen') {
+    heard = listening ? heard + ms : 0
+    listening = true
+    const all = mine().said.split(' '), known = Math.min(all.length, Math.floor((heard - 700) / 260))
+    if (known > 0) send('w', all.slice(0, known).join(' '))
+    return
+  }
+  if (listening) {
+    listening = false
+    const [title, options] = mine().draft
+    return heard > 900 ? show('c', [title, mine().said, options]) : hide()
+  }
+  if (!page) return
+  if (+turns) {
+    page.at = ((page.at + +turns) % page.options.length + page.options.length) % page.options.length
+    send('c', page.options[page.at])
+    lines.push(`A1 SHOW ${card} ${page.kind} ${page.options.length} ${+(page.kind === 'c')}`)
+  }
+  if (touch === '1' || touch === '2') hide()
+}
+
+// Finger and knob.
+const canvas = document.querySelector('canvas'), brush = canvas.getContext('2d'), picture = brush.createImageData(360, 360)
+const finger = {x: 0, y: 0, down: 0, tapped: 0}
+let clicks = 0, wheel = 0
+const place = e => { const r = canvas.getBoundingClientRect(); finger.x = Math.round((e.clientX - r.left) * 360 / r.width); finger.y = Math.round((e.clientY - r.top) * 360 / r.height) }
+canvas.onpointerdown = e => { canvas.setPointerCapture(e.pointerId); place(e); finger.down = finger.tapped = 1 }
+canvas.onpointermove = e => finger.down && place(e)
+canvas.onpointerup = canvas.onpointercancel = () => finger.down = 0
+$('knob').addEventListener('wheel', e => { e.preventDefault(); wheel += e.deltaY; const n = Math.trunc(wheel / 40); wheel -= n * 40; clicks += n }, {passive: false})
+addEventListener('keydown', e => { if (e.target.matches('input')) return; if (e.key === 'ArrowRight') clicks++; if (e.key === 'ArrowLeft') clicks-- })
+
+let last = performance.now(), sent = ''
+async function frame() {
+  const t = performance.now(), ms = Math.max(1, Math.min(60, Math.round(t - last)))
+  last = t
+  const minute = +$('minute').value, festive = picked('season') === 'x', season = festive ? 0 : +picked('season')
+  const [rise, set] = [[465, 965], [360, 1190], [300, 1255], [410, 1090]][season]
+  const helpers = picked('helpers'), day = `A1 DAY ${minute} ${rise} ${set} ${season} ${festive ? 6 : 0} 1 ${helpers}`
+  if (day !== sent) lines.push(sent = day)
+  $('clock').textContent = `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
+  lines.push(`A1 ${picked('mood')} 1 1 Codex`)
+  const body = [...lines.splice(0), `${ms} ${finger.x} ${finger.y} ${finger.down || finger.tapped} ${clicks}`].join('\n')
+  clicks = finger.tapped = 0
+  const reply = await fetch('/step', {method: 'POST', body})
+  const raw = new DataView(await reply.arrayBuffer()), out = picture.data
+  for (let i = 0, j = 0; i < raw.byteLength; i += 2, j += 4) {
+    const v = raw.getUint16(i, true)
+    out[j] = (v >> 11) * 255 / 31; out[j + 1] = (v >> 5 & 63) * 255 / 63; out[j + 2] = (v & 31) * 255 / 31; out[j + 3] = 255
+  }
+  brush.putImageData(picture, 0, 0)
+  react(reply.headers.get('X-Events').split(' '), ms)
+  requestAnimationFrame(() => frame().catch(ended))
+}
+const ended = () => document.querySelector('p').textContent = 'The preview has ended. Start it again with python3 dial.py preview.'
+frame().catch(ended)
+</script>
+</html>

@@ -1,0 +1,7 @@
+/build/
+/private/
+.DS_Store
+__pycache__/
+*.pyc
+studio/blender/.cache/
+studio/blender/poses-*.json

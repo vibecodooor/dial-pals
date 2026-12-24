@@ -1,0 +1,12 @@
+{
+  "id": "ringo",
+  "name": "Ringo",
+  "ears": "upright",
+  "pictures": "../../build/cast/panda",
+  "props": "../../build/cast/props",
+  "helpers": [
+    "chick-cream",
+    "chick-pink",
+    "chick-mint"
+  ]
+}

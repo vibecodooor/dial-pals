@@ -1,0 +1,15 @@
+A1 LANG en
+A1 DAY 1005 464 965 0 0 1 2
+host A1 work 1 3 Claude
+wait 5000
+film
+wait 2400
+host A1 done 1 3 Claude
+wait 2400
+host A1 idle 1 3 Claude
+wait 300
+touch 180 120 360
+touch 194 128 360
+touch 168 128 360
+touch 180 120 700
+wait 1500
