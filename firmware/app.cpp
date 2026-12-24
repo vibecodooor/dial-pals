@@ -68,6 +68,9 @@ bool listening = false;     // Tap once to talk, tap again to stop.
 uint32_t spokenAt = 0;      // When his voice started on the computer.
 Motion motion;
 Damage damage;
+Mood mood = Mood::Home; // This and the next two are what the last picture shows.
+Pose pose;
+Dock dock;
 uint32_t interval = 32, drawn = 0; // Milliseconds between two pictures, and when the last one began.
 
 const void *casts[8]; // Every character on board.
@@ -320,7 +323,7 @@ uint32_t slept() {
 
 void render() {
   const uint32_t asleep = slept();
-  Mood mood = asleep ? Mood::Sleep : status->mood == Mood::Sleep ? Mood::Home : status->mood;
+  mood = asleep ? Mood::Sleep : status->mood == Mood::Sleep ? Mood::Home : status->mood;
   const char *text = tell(asleep ? Say::Asleep : motion.line != Say::Nothing ? motion.line : status->label);
   if (mood != Mood::Need && mood != Mood::Failed && mood != Mood::Busy &&
       motion.play == Motion::Play::Pet && motion.stage() > 0)
@@ -336,7 +339,7 @@ void render() {
   const uint32_t start = micros();
 #endif
   const int voice = mouth();
-  const Pose pose = motion.tick(now, mood, volume, voice);
+  pose = motion.tick(now, mood, volume, voice);
   const uint32_t accent = status->mood == Mood::Need ? Face::gold : Face::mint;
   if (listening && *texts.get('w'))
     page.write(texts.get('w'), now, true);
@@ -353,14 +356,13 @@ void render() {
   const bool was = page.visible(), named = browsing && *texts.get('n');
   if (was) {
     // While the computer works on the words, the wave keeps moving on its own.
-    const int swell = listening ? volume : 3 + std::lround(2.4f * std::sin(now * .009f));
+    const int swell = listening ? volume : 3 + std::lround(2.4f * std::sin(swing(now, .009f)));
     page.draw(now, pose, page.kind == Page::Kind::Listen ? swell : std::max(0, voice), accent, mark);
   }
   const char *line = named ? texts.get('n') : text;
   if (!page.visible()) {
     if (was)
       face.fresh();
-    static Dock dock;
     if (strcmp(dock.caption, line)) {
       snprintf(dock.caption, sizeof(dock.caption), "%s", line);
       const int wide = Ink::measure(inter16, dock.caption, strlen(dock.caption));
@@ -470,6 +472,14 @@ void remember() {
 #endif
 }
 
+#ifdef ARDUINO
+// Without a character there is nothing to show. At least the computer learns why.
+void lament() {
+  while (Serial.available())
+    if (Serial.read() == '\n')
+      Serial.println("A1 EMPTY");
+}
+#endif
 bool ready() {
   for (const auto &pane : page.glass.panes)
     if (!pane.sheet || !pane.still)
@@ -530,8 +540,12 @@ void begin() {
 }
 
 void step(const dial::Input &real) {
-  if (!ready())
+  if (!ready()) {
+#ifdef ARDUINO
+    lament();
+#endif
     return;
+  }
   dial::Input in = real;
   now = in.ms;
 #ifdef ARDUINO
@@ -580,6 +594,9 @@ void step(const dial::Input &real) {
   auto before = gesture.phase;
   gesture.helpers = motion.day.helpers;
   auto action = gesture.update(now, in.down, in.x, in.y, in.clicks);
+  // A page can take his place under the hand. Then he has to be told that it is gone.
+  if (motion.play == Motion::Play::Pet && gesture.phase != Gesture::Petting && action != Action::Release)
+    motion.release(now);
   page.held = gesture.phase == Gesture::Sliding;
   page.finger = gesture.slid;
   if (in.down && !in.clicks) {

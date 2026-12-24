@@ -226,7 +226,7 @@ static void dropStalePacket() {
 }
 
 void setup() {
-  Serial.setRxBufferSize(2048);  // A whole text message can arrive between two frames.
+  Serial.setRxBufferSize(4096);  // A whole text can arrive between two pictures, up to 2400 bytes and its announcement.
   Serial.begin(115200);
   dropStalePacket();
   ledcAttach(LCD_BL, 5000, 8);
@@ -255,9 +255,13 @@ void loop() {
   static uint32_t last = 0;
   if (millis() - last >= 5 || app::due(millis())) {
     last = millis();
-    int x = 0, y = 0;
+    static int x = 0, y = 0;
+    static uint32_t heard = 0;
+    static bool down = false;
     const int contacts = touchContacts(x, y);
-    if (contacts >= 0) app::step({millis(), x, y, contacts > 0, encDelta.exchange(0)});
+    if (contacts >= 0) down = contacts > 0, heard = last;
+    else if (last - heard > 500) down = false;  // The touch chip is gone. Everything else goes on.
+    app::step({millis(), x, y, down, encDelta.exchange(0)});
   }
   delay(1);
 }

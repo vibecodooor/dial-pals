@@ -6,6 +6,7 @@
 #include <cstring>
 #include "brush.h"
 #include "motion.h"
+#include "phase.h"
 #include "scenery.h"
 
 struct Patch {
@@ -333,7 +334,7 @@ struct Face {
         box(x + k, y - k, 1, 1, ice);
       }
     }
-    note(Visitor, x - 13, y - 11, x + 13, y + 11, x * 4096u + y * 8u + g.wing);
+    note(Visitor, x - 18, y - 11, x + 18, y + 11, x * 4096u + y * 8u + g.wing);
   }
   // Snow in winter, fireflies on summer nights. Each one moves on its own beat, so a frame repaints
   // only one or two of them.
@@ -341,10 +342,9 @@ struct Face {
     const bool sparks = world.season == Summer && int(world.phase) >= int(Phase::Evening);
     for (int i = 0; i < motes && (snowing || (sparks && i < 4)); ++i) {
       const uint32_t beat = (ms + i * 27) / 160;
-      const float t = beat * .16f;
-      const int x = 48 + (i * 53) % 262 + std::lround((snowing ? 8 : 20) * std::sin(t * .7f + i * 2));
+      const int x = 48 + (i * 53) % 262 + std::lround((snowing ? 8 : 20) * std::sin(swing(beat, .112f) + i * 2));
       const int y = snowing ? 30 + int(beat * (2 + i % 3) + i * 71) % 262
-                            : 120 + (i * 37) % 120 + std::lround(16 * std::sin(t * .5f + i));
+                            : 120 + (i * 37) % 120 + std::lround(16 * std::sin(swing(beat, .08f) + i));
       const int r = snowing ? 2 + i % 2 : 1 + int(beat / 5 + i) % 3;
       oval(x, y, r, r, snowing ? 0xe4eeff : gold);
       note(Slot(Air + i), x - r, y - r, x + r, y + r, x * 512u + y * 4u + r);
@@ -373,7 +373,7 @@ struct Face {
   void flock(uint32_t ms, int count) {
     for (int i = 0; i < std::min(count, int(helpers)); ++i) {
       const Sprite who = cast.item(Item(int(Item::HelperA) + i));
-      const int t = (ms + i * 830) % 2500, glad = ms - greeted[i];
+      const int t = (ms + i * 830) % 2500, glad = std::min<uint32_t>(ms - greeted[i], 1100);
       const int up = greeted[i] && glad < 1100 ? (glad % 550) * (550 - glad % 550) / (glad < 550 ? 2700 : 5400)
                      : t < 440                 ? t * (440 - t) / 4400
                                                : 0;
@@ -603,10 +603,10 @@ struct Face {
     }
     if (pose.confetti)
       for (int i = 0; i < pieces; ++i) {
-        const int x = 45 + (i * i * 53 + i * 97) % 270 + std::lround(5 * std::sin(ms * .003f + i)), y = (ms / (6 + i % 4) + i * 137) % 360;
+        const int x = 45 + (i * i * 53 + i * 97) % 270 + std::lround(5 * std::sin(swing(ms, .003f) + i)), y = (ms / (6 + i % 4) + i * 137) % 360;
         const int color = i % 4 == 0 ? coral : i % 4 == 1 ? mint : i % 4 == 2 ? gold : blue;
-        const float turn = ms * .0021f * (i % 2 ? 1 : -1) + i, cs = std::cos(turn), sn = std::sin(turn);
-        const float wide = 1.f + 2.6f * std::abs(std::sin(ms * .006f + i * 2)); // It tumbles and shows its edge.
+        const float turn = swing(ms, .0021f) * (i % 2 ? 1 : -1) + i, cs = std::cos(turn), sn = std::sin(turn);
+        const float wide = 1.f + 2.6f * std::abs(std::sin(swing(ms, .006f) + i * 2)); // It tumbles and shows its edge.
         Brush::shape(pixels, x, y, 8, 8, rgb(color), 1, [&](float u, float v) {
           return std::max(std::abs(u * cs + v * sn) - wide, std::abs(v * cs - u * sn) - 5.5f);
         });
@@ -622,7 +622,7 @@ struct Face {
     snack(pose);
 
     if (int(around.phase) >= int(Phase::Dusk) || around.phase == Phase::Dawn) {
-      const int twinkle = std::lround(1.5f * std::sin(ms * .0021f));
+      const int twinkle = std::lround(1.5f * std::sin(swing(ms, .0021f)));
       glint(66, 148, 7 + twinkle, accent);
       note(GlintLeft, 57, 139, 75, 157, accent + twinkle * 7);
       glint(291, 196, 6 - twinkle, gold);
@@ -643,7 +643,7 @@ struct Face {
     if (mood == Mood::Working || mood == Mood::Busy) {
       uint32_t look = accent;
       for (int i = -2; i <= 2; ++i) {
-        const int h = 4 + int(3 * std::sin(ms * .007f + i));
+        const int h = 4 + int(3 * std::sin(swing(ms, .007f) + i));
         Brush::line(pixels, 180 + i * 8, 272 - h, 180 + i * 8, 272 + h, 1.8f, rgb(accent), 1);
         look = look * 31 + h;
       }

@@ -37,6 +37,8 @@ python3 dial.py flash --port PORT --provision          # the first time
 python3 dial.py flash --port PORT                      # later updates
 ```
 
+Stop the bridge while you write to the board, and start it again afterwards. Both parts belong together, so update the board whenever you update this folder.
+
 `--provision` replaces everything on the board. `python3 dial.py restore --port PORT factory.bin` brings the old content back.
 
 ## Connect your agents

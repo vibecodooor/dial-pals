@@ -9,9 +9,9 @@ python3 dial.py hooks claude
 python3 dial.py hooks codex
 ```
 
-Each command prints a block of JSON. Merge it into `~/.claude/settings.json` or `~/.codex/hooks.json`. Codex asks you to trust new hooks the first time.
+Each command prints a block of JSON. Merge it into `~/.claude/settings.json` or `~/.codex/hooks.json`. Codex asks you to trust new hooks the first time. Print the block again after you moved this folder.
 
-From then on, every chat leaves a small file in `~/.config/dialpals/agents` whenever its state changes. The file holds the name of the folder it works in and, at the end, its last answer. Only your user can read it, and it goes away when the chat ends.
+From then on, every chat leaves a small file in `~/.config/dialpals/agents` whenever its state changes. The file holds the name of the folder it works in and, at the end, its last answer. Only your user can read it, and it goes away when the chat ends. If a chat ends without a word, the bridge removes its file after four hours.
 
 ## Any other program
 
@@ -45,7 +45,7 @@ Everything is optional. The file is `~/.config/dialpals/config.json`:
 | `place` | latitude and longitude, for sunrise and sunset. Without it, the middle of your time zone counts |
 | `quiet` | times without vibration and without a voice that starts by itself |
 | `source` | `hooks`, or `t3` for T3 Code |
-| `command` | gets what you say to the character as its input. What it prints appears on the dial |
+| `command` | gets what you say to the character as its input. What it prints appears on the dial. It may take up to 30 minutes and shows up as a chat at work until then |
 | `project` | the folder in which that command runs |
 | `recognizer` | turns a recording into text, see below |
 | `voice` | the folder of the voice, if you keep it somewhere else |
@@ -60,7 +60,7 @@ The dial records, a program of your choice turns the recording into text. `{wav}
 { "recognizer": ["whisper-cli", "-m", "~/models/ggml-large-v3-turbo.bin", "-l", "auto", "-nt", "-np", "-f", "{wav}"] }
 ```
 
-The bridge listens again every 0.6 seconds while you speak, so that the words appear as you say them. The program should need less than half a second for ten seconds of speech. After a pause of 2.4 seconds the recording ends by itself. Nothing is sent before you tap.
+The bridge listens again every 0.6 seconds while you speak, so that the words appear as you say them. The program should need less than half a second for ten seconds of speech. After a pause of 2.4 seconds the recording ends by itself. Nothing is sent before you tap. A page with your words closes after a minute, and then they are on the clipboard.
 
 ## The voice
 

@@ -64,7 +64,7 @@ struct Brush {
       if (dy >= r + .5f)
         continue;
       const float wide = std::sqrt((r + .5f) * (r + .5f) - dy * dy);
-      for (int i = int(x - wide); i <= int(x + wide) + 1; ++i)
+      for (int i = std::max(0, int(x - wide)); i <= std::min(W - 1, int(x + wide) + 1); ++i)
         if (const float cover = wide - std::abs(i - x); cover > 0)
           to[j * W + i] = over(color, to[j * W + i], alpha * std::min(1.f, cover));
     }
@@ -74,7 +74,7 @@ struct Brush {
     for (int j = -high; j <= high; ++j) {
       const float at = std::sqrt(r * r - j * j), fade = std::min(1.f, (high + 1 - std::abs(j)) * .5f);
       for (int side : {-1, 1})
-        for (int i = int(x + side * at) - 2; i <= int(x + side * at) + 3; ++i)
+        for (int i = std::max(0, int(x + side * at) - 2); i <= std::min(W - 1, int(x + side * at) + 3); ++i)
           if (const float cover = 1.6f - std::abs(i - x - side * at); cover > 0)
             to[(int(y) + j) * W + i] = over(color, to[(int(y) + j) * W + i], alpha * fade * std::min(1.f, cover));
     }
@@ -87,7 +87,7 @@ struct Brush {
     for (int j = y0; j <= y1; ++j) {
       const float dy = j - y, tone = body * (1.08f - .16f * (dy / r + 1) / 2);
       const float inside = (r - 3) * (r - 3) - dy * dy, half = inside > 0 ? core + std::sqrt(inside) : 0;
-      const int in0 = int(std::ceil(x - half)), in1 = half > 0 ? int(x + half) : in0 - 1;
+      const int in0 = std::max(0, int(std::ceil(x - half))), in1 = half > 0 ? std::min(W - 1, int(x + half)) : in0 - 1;
       const uint32_t part = std::clamp(int(tone * alpha * 32 + .5f), 0, 32), tint = spread(color) * part + 0x02008010;
       for (int i = in0; i <= in1; ++i) {
         const uint32_t c = (spread(to[j * W + i]) * (32 - part) + tint) >> 5 & 0x07e0f81f;

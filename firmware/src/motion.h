@@ -6,6 +6,7 @@
 #include <utility>
 #include "acting.h"
 #include "gesture.h"
+#include "phase.h"
 #include "rig.h"
 
 enum class Mood { Home, Working, Sleep, Need, Happy, Failed, Voice, Busy };
@@ -485,20 +486,19 @@ private:
                       : day.season == Autumn                        ? Guest::Leaf
                                                                     : Guest::Butterfly;
     pose.guest.x = std::lround(gx);
-    pose.guest.y = std::lround(gy + (t < .7f || t > .86f ? 3 * std::sin(now * .012f) : 0));
+    pose.guest.y = std::lround(gy + (t < .7f || t > .86f ? 3 * std::sin(swing(now, .012f)) : 0));
     pose.guest.wing = t >= .7f && t < .86f ? now / 300 % 2 * 3 : now / 70 % 4;
     return frame;
   }
 
   // Speaking. The computer says how loud every moment is, and the mouth follows a little calmer.
   int talking(float *goal, uint32_t now, int loud) {
-    const float s = now * .001f;
-    goal[Tilt] = 2.6f * std::sin(s * 1.3f) + 1.2f * std::sin(s * 2.9f);
-    goal[HeadX] = 1.2f * std::sin(s * .9f);
+    goal[Tilt] = 2.6f * std::sin(swing(now, .0013f)) + 1.2f * std::sin(swing(now, .0029f));
+    goal[HeadX] = 1.2f * std::sin(swing(now, .0009f));
     goal[Nod] = loud * .32f - .8f;
     goal[Rise] = loud * .18f;
     goal[EarL] = goal[EarR] = 3 + loud * .6f;
-    goal[Sway] = 1.6f * std::sin(s * .7f);
+    goal[Sway] = 1.6f * std::sin(swing(now, .0007f));
     if (now - mouthAt >= 75) {
       mouthAt = now;
       const int next = loud < 1 ? 0 : loud < 3 ? 73 : loud < 6 ? 74 : 75;
@@ -658,15 +658,15 @@ public:
 
     // The tail tells how he feels.
     const float wag = mood == Mood::Sleep ? .4f : 2.2f + 7 * std::min(1.f, love) + (mood == Mood::Need || mood == Mood::Happy ? 4 : 0);
-    goal[Tail] += wag * std::sin(now * (wag > 5 ? .012f : .0024f)) - std::clamp(joint[Sway].v * .12f, -7.f, 7.f);
+    goal[Tail] += wag * std::sin(swing(now, wag > 5 ? .012f : .0024f)) - std::clamp(joint[Sway].v * .12f, -7.f, 7.f);
 
     const bool sleeping = mood == Mood::Sleep && play == Play::Mood && scene != &falling();
     if (sleeping) {
-      goal[Rise] += 2.4f * std::sin(now * .0013f);
-      goal[Chest] = 4 * std::sin(now * .0013f);
+      goal[Rise] += 2.4f * std::sin(swing(now, .0013f));
+      goal[Chest] = 4 * std::sin(swing(now, .0013f));
     } else if (play != Play::Run) {
-      goal[Rise] += .7f * std::sin(now * .0021f);
-      goal[Chest] = 2.2f * std::sin(now * .0021f);
+      goal[Rise] += .7f * std::sin(swing(now, .0021f));
+      goal[Chest] = 2.2f * std::sin(swing(now, .0021f));
     }
     if (mood == Mood::Voice && play == Play::Mood) {
       goal[EarL] += level * .9f;

@@ -36,7 +36,7 @@ struct Page {
 
   explicit Page(Face &f) : face(f), glass(f) {}
 
-  bool visible() const { return open || grow.x > .01f; }
+  bool visible() const { return open || moving || grow.x > .01f; }
   // Which page of the computer somebody can see and answer, or 0.
   int seen() const { return open && !waiting && kind != Kind::Listen ? id : 0; }
   bool accepts(uint32_t pressed) const { return open && int32_t(pressed - since) >= int32_t(grace); }
@@ -67,7 +67,7 @@ struct Page {
     return true;
   }
   void write(const char *text, uint32_t now, bool calm) {
-    if (!strcmp(shown, text))
+    if (*shown && !strcmp(shown, text))
       return;
     snprintf(shown, sizeof(shown), "%s", text);
     layout.set(shown);
@@ -176,12 +176,12 @@ struct Page {
       }
     }
   }
-  Area small(const Pose &pose, const Small &at, float below) {
+  Area small(const Pose &pose, const Small &at, float below, const Area &frame) {
     face.unpack(pose.index);
     const float unit = 256.f / cast.head->detail;
     const float reach = (std::max(96 - face.near * unit, face.far * unit - 96) + 6) * at.scale;
-    const Area area{std::max(0, int(at.x - reach)), std::max(0, int(at.y - (at.middle - face.firstRow * unit + 8) * at.scale)),
-                    std::min(Face::W - 1, int(at.x + reach)), std::min(Face::W - 1, int(at.y + (below - at.middle) * at.scale))};
+    const Area area{std::max(frame.left, int(at.x - reach)), std::max(frame.top, int(at.y - (at.middle - face.firstRow * unit + 8) * at.scale)),
+                    std::min(frame.right, int(at.x + reach)), std::min(frame.bottom, int(at.y + (below - at.middle) * at.scale))};
     dial::cores.split(area.top, area.bottom + 1, 8, [&](int from, int end) {
       at.scale > .75f ? shrink<2>(at, area.left, area.right, from, end) : shrink<4>(at, area.left, area.right, from, end);
     });
@@ -198,8 +198,13 @@ struct Page {
     const float nod = pose.joint[Nod] / float(Pose::one) * scale, sway = (pose.joint[Sway] + pose.joint[HeadX]) / float(Pose::one) * scale;
     const float y = standing + (iconY - standing) * q - hop - nod - (speaking ? volume * .35f : 0) * q;
     const float below = a.bottom + 4 + (a.chin + 40 - a.bottom - 4) * q;
+    Area frame{0, 0, Face::W - 1, Face::W - 1};
+    if (q == 1) { // At rest only this part goes to the glass. A deep nod must not leave it.
+      const int shift = int(x) - 180;
+      frame = {std::max(0, iconArea.left + shift), iconArea.top, std::min(Face::W - 1, iconArea.right + shift), iconArea.bottom};
+    }
     return small(pose, {180 + (x - 180) * q + sway, y, scale, middle, q > .9f ? iconR - 1.5f : 0,
-                        pose.joint[Tilt] / float(Pose::one) * .0174533f * 1.4f, cast.head->cheek * scale + 2}, below);
+                        pose.joint[Tilt] / float(Pose::one) * .0174533f * 1.4f, cast.head->cheek * scale + 2}, below, frame);
   }
   void sound(float x, int volume) { // It leaves him on both sides.
     for (int i = 0; aloud && i < 2; ++i)
@@ -285,7 +290,7 @@ struct Page {
     }
     if (!open && grow.x < .02f) {
       grow = slide = {0, 0};
-      settled = false;
+      settled = moving = false;
       return;
     }
     if (now - heardAt >= 55) {
@@ -299,9 +304,11 @@ struct Page {
     if (still && settled && (scenery != pane.scenery || lamp != pane.lamp))
       settled = false;
     if (!still) {
-      if (settled || !moving)
+      if (settled || !moving || scenery != pane.scenery || lamp != pane.lamp)
         glass.forget();
       moving = true, settled = false;
+      scenery = pane.scenery;
+      lamp = pane.lamp;
       move(pane, pose, x, p, volume, turned(now));
       mark(0, 0, Face::W - 1, Face::W - 1);
     } else {

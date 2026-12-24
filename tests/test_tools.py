@@ -35,7 +35,7 @@ class DataAreaTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for cut in (16, 80, 100_000):
                 path = Path(folder) / "casts.bin"
-                path.write_bytes(area[:cut])
+                path.write_bytes(area[:cut] + b"\xff" * (cut == 100_000) * (len(area) - cut))  # As after an interrupted flash.
                 done = subprocess.run([dial.host(), path], capture_output=True, input=b"", check=False)
                 self.assertEqual((done.returncode, done.stdout), (1, b""))
 

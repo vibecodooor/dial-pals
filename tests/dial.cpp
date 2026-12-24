@@ -44,13 +44,36 @@ static void same() {
     printf("At %u ms the glass is behind at %d,%d to %d,%d\n", t, left, top, right, bottom);
   assert(right < 0);
 }
+// What moved is painted over the old picture. Painted from nothing, the same moment must look the same.
+static void afresh() {
+  static std::vector<uint16_t> pixels(360 * 360), stage(app::face.backdrop, app::face.backdrop + 360 * 360);
+  if (app::page.visible())
+    return;
+  Face face = app::face;
+  face.pixels = pixels.data(), face.stage = stage.data();
+  std::copy_n(face.backdrop, 360 * 360, face.stage);
+  face.docked = {};
+  face.fresh();
+  face.draw(app::now, app::mood, 0, app::pose, app::dock, app::motion.day);
+  app::face.unpacked = -1; // They share the drawing.
+  int left = 360, top = 360, right = -1, bottom = -1, wrong = 0;
+  for (int i = 0; i < 360 * 360; ++i)
+    if (pixels[i] != app::face.pixels[i])
+      ++wrong, left = std::min(left, i % 360), right = std::max(right, i % 360), top = std::min(top, i / 360), bottom = std::max(bottom, i / 360);
+  if (wrong)
+    printf("At %u ms %d pixels are left over at %d,%d to %d,%d\n", t, wrong, left, top, right, bottom);
+  assert(!wrong);
+}
 static void run(unsigned ms, int x = 0, int y = 0, bool down = false, int clicks = 0) {
   for (const uint32_t end = t + ms; t < end; clicks = 0) {
     t += 25;
     if (host)
       assert(order(host));
+    const auto before = app::frames;
     app::step({t, x, y, down, clicks});
     same();
+    if (app::frames != before && app::frames % 5 == 0)
+      afresh();
   }
 }
 static void tap(int x, int y) {
@@ -119,6 +142,30 @@ static void scene() {
   run(3000);
 }
 
+static void visits() {
+  // Butterflies by day, fireflies at night, leaves and snowflakes. Nobody leaves a trace.
+  host = "A1 home 1 4 Codex";
+  auto &motion = app::motion;
+  for (int season = 0; season < 4; ++season)
+    for (int minute : {900, 1300}) {
+      char line[40];
+      snprintf(line, sizeof(line), "A1 DAY %d 400 1100 %d 0 1 1", minute, season);
+      assert(order(line));
+      run(200);
+      motion.play = Motion::Play::Mood;
+      motion.scene = &act::life[act::guest].act;
+      motion.sceneAt = t;
+      motion.sceneLength = motion.scene->length();
+      run(8000);
+    }
+
+  // A helper that was greeted long ago stands still.
+  tap(helperX[0], 250);
+  assert(taken() == 4);
+  app::face.greeted[0] = t - 0x80000100u;
+  run(3000);
+}
+
 static void pages() {
   host = "A1 ask 1 4 Codex";
   run(500);
@@ -149,6 +196,65 @@ static void pages() {
   run(700, 180, 292, true);
   run(50);
   assert(!taken() && app::page.open);
+  assert(order("A1 HIDE"));
+  run(1500);
+
+  // Nobody sees the text of the page before, not even under a page without one.
+  put('b', "");
+  assert(order("A1 SHOW 12 c 2 1"));
+  run(1000);
+  assert(!*app::page.shown && std::all_of(app::page.body.mask, app::page.body.mask + Ink::bytes, [](uint8_t ink) { return !ink; }));
+
+  // Dragged to the left, nothing of it appears on the right.
+  put('b', "Go on?");
+  put('c', "Yes, please do it now");
+  assert(order("A1 SHOW 13 c 2 1") && app::page.seen() == 13);
+  run(1500);
+  for (int x = 300; x > 20; x -= 5)
+    run(25, x, 200, true);
+  const Glass::Pane &pane = app::page.glass.pane(app::page.accent);
+  for (int x = 340; x < 360; ++x)
+    assert(app::face.pixels[292 * 360 + x] == pane.sheet[292 * 360 + x] || app::face.pixels[292 * 360 + x] == app::face.backdrop[292 * 360 + x]);
+  run(50);
+  assert(taken() == 2 && !app::page.open && !app::page.seen());
+  run(1500);
+
+  // It opens and closes at once, and nothing is missing afterwards.
+  for (int gap : {25, 50, 75, 100}) {
+    assert(order("A1 SHOW 14 c 2 1"));
+    run(gap);
+    assert(order("A1 HIDE"));
+    run(1500);
+    assert(!app::page.visible());
+  }
+
+  // The same after only one picture, which came right after the page.
+  run(100);
+  t += 15;
+  assert(order("A1 SHOW 16 c 2 1"));
+  app::step({t += 1, 0, 0, false, 0});
+  assert(app::page.visible() && order("A1 HIDE"));
+  run(1500);
+  assert(!app::page.visible());
+
+  // However deep he nods in his bubble, all of him gets to the glass.
+  assert(order("A1 SHOW 17 c 2 1"));
+  run(1500);
+  for (const auto *act : {&act::hello, &act::thanks, &act::slump, &act::boop, &act::giggle, &act::summon, &act::nod}) {
+    app::motion.perform(*act, t);
+    run(1500);
+  }
+  assert(order("A1 HIDE"));
+  run(1500);
+
+  // It takes his place under a hand. When the hand is gone, he does not purr on.
+  run(3000, 180, 120, true);
+  assert(app::motion.play == Motion::Play::Pet && order("A1 SHOW 15 c 2 1"));
+  run(1500, 180, 120, true);
+  run(5000);
+  purrs = 0;
+  run(5000);
+  assert(!purrs && app::motion.play != Motion::Play::Pet && !taken());
   assert(order("A1 HIDE"));
   run(1500);
 
@@ -199,6 +305,9 @@ static void talking() {
   tap(180, 333);
   assert(app::listening && app::page.open);
   run(500);
+  char reply[24]; // A page that comes now has to wait, and the computer learns that.
+  assert(app::command("A1 SHOW 20 c 2 1", reply, sizeof(reply)) && !strcmp(reply, "A1 SHOWN 0"));
+  assert(app::command("A1 HIDE", reply, sizeof(reply)) && app::listening && app::page.open && !app::page.seen());
   put('w', "Tell the team");
   run(300);
   assert(!strcmp(app::page.shown, "Tell the team"));
@@ -309,12 +418,22 @@ static void hours() {
   run(1000);
 }
 
+// The character an interrupted flash leaves behind is noticed, wherever it broke off.
+static void broken(std::vector<char> data) {
+  assert(Cast::whole(data.data()));
+  for (size_t left = data.size() * 9 / 10; left > sizeof(Cast::Header); left = left * 2 / 3) {
+    std::fill(data.begin() + left, data.end(), char(0xff));
+    assert(Cast::valid(data.data()) && !Cast::whole(data.data()));
+  }
+}
+
 int main(int argc, char **argv) {
   static std::vector<std::vector<char>> files;
   for (int i = 1; i < argc; ++i) {
     std::ifstream in(argv[i], std::ios::binary);
     files.emplace_back(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     assert(Cast::valid(files.back().data()));
+    broken(files.back());
     app::casts[app::castCount++] = files.back().data();
   }
   if (!app::castCount) {
@@ -331,6 +450,7 @@ int main(int argc, char **argv) {
     assert(order(line) && app::castNow == i && !order("A1 CAST nobody"));
     scene();
     assert(order(line));
+    visits();
     pages();
     talking();
     hours();

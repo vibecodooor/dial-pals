@@ -83,6 +83,8 @@ def connect(path):
             except OSError:
                 if attempt == 3:
                     raise Stranger("This board does not answer") from None
+        if name == "EMPTY":
+            raise OSError("There is no whole character on the dial. Run dial.py flash again")
         if not name.startswith("PALS 1 "):
             raise Stranger("This board does not run Dial Pals")
         return dev
@@ -419,15 +421,18 @@ class Bridge:
     def ask(self, request, now, part=0, given=None):
         self.asked.add(request.id)
         question = request.questions[part]
-        choices = [Choice(spoken(o) or "?", "answer", o) for o in question.options]
+        text = question.text if spoken(question.text) else tell("unreadable")
+        choices = [Choice(spoken(o), "answer", o) for o in question.options]
+        if text != question.text or not all(c.label for c in choices):
+            choices = []  # Nobody should confirm what the dial cannot write.
         choices.append(Choice(tell("on computer"), "show", request.thread))
         pages = []
         if any(c.long for c in choices):  # Then the text says all of it, before anybody taps.
             title = self.title(request.thread)
-            pages = [(title, f"“{c.label}” {question.text}" if c.long else question.text) for c in choices]
+            pages = [(title, f"“{c.label}” {text}" if c.long else text) for c in choices]
         self.open(
             Card(
-                *("ask", self.title(request.thread), question.text, choices),
+                *("ask", self.title(request.thread), text, choices),
                 self.until("ask", now),
                 request=request,
                 part=part,
@@ -438,7 +443,7 @@ class Bridge:
 
     def bring(self, reply, now):
         text = reply.text if reply.status == "completed" else ""
-        body = plain(text) if spoken(text) else tell("failed")
+        body = (plain(text) or tell("unreadable")) if text else tell("failed")
         title = self.name if reply.thread == self.source.assistant else self.title(reply.thread)
         self.open(Card("reply", title, body, [self.further(reply.thread)], self.until("reply", now), reply=reply))
 
