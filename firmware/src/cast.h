@@ -59,7 +59,8 @@ struct Cast {
 
   static bool valid(const void *block) {
     const Header &h = *static_cast<const Header *>(block);
-    return !memcmp(h.magic, "PAL1", 4) && h.poses >= fewest && h.width <= 216 && h.height <= 240;
+    return !memcmp(h.magic, "PAL1", 4) && h.poses >= fewest && h.width && h.width <= 216 && h.height && h.height <= 240 &&
+           h.detail && memchr(h.id, 0, sizeof(h.id)) && memchr(h.name, 0, sizeof(h.name));
   }
   // An interrupted flash leaves a character that is only whole at its front. So every run of every drawing is
   // followed once, before anybody is allowed to move in.

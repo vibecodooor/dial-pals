@@ -59,6 +59,8 @@ struct Ink {
   int label(const char *text, int y, int room) {
     char part[260];
     int size = std::min(int(strlen(text)), 250);
+    while (size && (text[size] & 0xc0) == 0x80)
+      --size;
     const auto trim = [&] {
       do
         --size;
@@ -66,10 +68,11 @@ struct Ink {
     };
     clear(180 - width / 2, y, 24);
     std::memcpy(part, text, size);
+    part[size] = 0;
     if (measure(inter16, part, size) > room) {
       while (size > 0 && measure(inter16, part, size) > room - 14)
         trim();
-      std::memcpy(part + size, "…", 3);
+      std::memcpy(part + size, "…", 4);
       size += 3;
     }
     return line(inter16, part, size, y);

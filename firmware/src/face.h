@@ -556,7 +556,7 @@ struct Face {
     };
     int x0 = W, y0 = W, x1 = -1, y1 = -1;
     const uint32_t *const ink = cast.ink;
-    const int wide = this->wide, blocks = high / 8;
+    const int wide = this->wide, lastBlock = (high - 1) / 8;
     const unsigned rows = high - 1;
     place(below, first);
     for (int row = first; row < end; ++row) {
@@ -568,7 +568,7 @@ struct Face {
         const int low = std::min(std::min(a.u, b.u), std::min(c.u, d.u)) >> 16;
         const int most = std::max(std::max(a.u, b.u), std::max(c.u, d.u)) >> 16;
         const int v0 = std::max<int>(0, std::min(std::min(a.v, b.v), std::min(c.v, d.v)) >> 19);
-        const int v1 = std::min<int>(blocks, std::max(std::max(a.v, b.v), std::max(c.v, d.v)) >> 19);
+        const int v1 = std::min<int>(lastBlock, std::max(std::max(a.v, b.v), std::max(c.v, d.v)) >> 19);
         bool any = false;
         for (int q = v0; q <= v1; ++q)
           any |= most + 1 >= blockMin[q] && low <= blockMax[q] + 1;
