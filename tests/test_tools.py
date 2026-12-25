@@ -1,18 +1,21 @@
+import io
 import json
 import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "preview"), str(ROOT / "studio")]
+sys.path[:0] = [str(ROOT), str(ROOT / "preview"), str(ROOT / "studio"), str(ROOT / "bridge")]
 import dial
 import numpy as np
 import pack
 import preview
+import voice_setup
 from PIL import Image
 
 BLANK = bytes(preview.PICTURE)
@@ -63,6 +66,32 @@ class CommandTests(unittest.TestCase):
         for key, name in (("x" * 12, "Ok"), ("ok", "ü" * 10), ("a\0b", "Ok")):
             with self.subTest(key=key, name=name), self.assertRaises(ValueError):
                 pack.build(id=key, name=name, **data)
+
+
+class VoiceSetupTests(unittest.TestCase):
+    def test_bad_downloads_and_bad_copies_are_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, (url, digest) in voice_setup.FILES.items():
+                with self.subTest(name=name):
+                    path = Path(folder) / name
+                    with patch("urllib.request.urlopen", return_value=io.BytesIO(b"wrong")):
+                        with self.assertRaises(SystemExit):
+                            voice_setup.fetch(url, path, digest)
+                    self.assertFalse(path.exists())
+                    path.write_bytes(b"wrong")
+                    with self.assertRaises(SystemExit):
+                        voice_setup.fetch(url, path, digest)
+
+    def test_an_unexpected_archive_is_not_unpacked(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("source/src/test.py", "wrong")
+        with tempfile.TemporaryDirectory() as folder:
+            for url in voice_setup.SOURCES:
+                with patch("urllib.request.urlopen", return_value=io.BytesIO(data.getvalue())):
+                    with self.assertRaises(SystemExit):
+                        voice_setup.unpack(url, Path(folder))
+                self.assertFalse((Path(folder) / "test.py").exists())
 
 
 class DataAreaTests(unittest.TestCase):
