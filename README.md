@@ -20,6 +20,8 @@ Works with **Claude Code** and **Codex** through their hooks, with **T3 Code**, 
 You need Python 3.10 or newer and a C++ compiler.
 
 ```sh
+git clone https://github.com/vibecodooor/dial-pals
+cd dial-pals
 python3 dial.py preview
 ```
 
