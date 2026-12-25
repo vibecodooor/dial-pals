@@ -486,9 +486,9 @@ static void morning() {
         host = nullptr;
       buzzes = 0;
       skip(120000 - 100);
-      run(3000);
+      run(7000);
       assert(app::mood == Mood::Sleep && light == 6);
-      skip(480000 - 3000);
+      skip(480000 - 7000);
       for (int m = 0; m < 420; m += 10) {
         if (host)
           time(m);
