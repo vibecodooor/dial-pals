@@ -74,7 +74,7 @@ class VoiceSetupTests(unittest.TestCase):
             for name, (url, digest) in voice_setup.FILES.items():
                 with self.subTest(name=name):
                     path = Path(folder) / name
-                    with patch("urllib.request.urlopen", return_value=io.BytesIO(b"wrong")):
+                    with patch("builtins.print"), patch("urllib.request.urlopen", return_value=io.BytesIO(b"wrong")):
                         with self.assertRaises(SystemExit):
                             voice_setup.fetch(url, path, digest)
                     self.assertFalse(path.exists())

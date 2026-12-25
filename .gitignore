@@ -3,5 +3,6 @@
 .DS_Store
 __pycache__/
 *.pyc
+*.bin
 studio/blender/.cache/
 studio/blender/poses-*.json

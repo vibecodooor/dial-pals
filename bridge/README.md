@@ -66,6 +66,8 @@ The bridge listens again every 0.6 seconds while you speak, so that the words ap
 
 ## The voice
 
+The voice needs Python 3.10 to 3.14. You can install it alongside a newer Python.
+
 ```sh
 python3 dial.py voice
 ```
