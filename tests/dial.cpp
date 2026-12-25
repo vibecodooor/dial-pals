@@ -7,7 +7,7 @@
 #include <vector>
 
 static std::vector<uint16_t> glass(360 * 360);
-static int buzzes = 0, purrs = 0, pushes = 0;
+static int buzzes = 0, purrs = 0, pushes = 0, sent = 0;
 void dial::buzz() { ++buzzes; }
 void dial::purr() { ++purrs; }
 static int light = 0, darker = 0;
@@ -18,6 +18,7 @@ void dial::setBrightness(int percent) {
 void dial::push(const uint16_t *picture, int left, int top, int right, int bottom) {
   assert(left >= 0 && top >= 0 && right < 360 && bottom < 360 && left <= right && top <= bottom);
   ++pushes;
+  sent += (right - left + 1) * (bottom - top + 1);
   for (int y = top; y <= bottom; ++y)
     std::copy(picture + y * 360 + left, picture + y * 360 + right + 1, glass.begin() + y * 360 + left);
 }
@@ -77,7 +78,9 @@ static void run(unsigned ms, int x = 0, int y = 0, bool down = false, int clicks
     if (host)
       assert(order(host));
     const auto before = app::frames;
+    sent = 0;
     app::step({t, x, y, down, clicks});
+    assert(sent <= 360 * 360); // Never more than the whole picture.
     same();
     if (app::frames != before && app::frames % 5 == 0)
       afresh();
@@ -580,6 +583,17 @@ static void morning() {
   host = "A1 work 1 1 Agent";
   run(200);
   assert(app::mood == Mood::Working);
+
+  // Seven weeks without anybody. When the millisecond clock has come round, it is three at night and he sleeps on.
+  host = nullptr;
+  assert(order("A1 DAY 600 465 980 0 0 0 0"));
+  run(5000, 0, 0, false, 1);
+  constexpr uint32_t aDay = 86400000;
+  for (int i = 0; i < 49; ++i)
+    skip(aDay);
+  skip(0u - 49 * aDay);
+  run(100);
+  assert(app::motion.day.clock(t) == 182 && app::mood == Mood::Sleep);
 }
 
 static void hours() {
@@ -622,6 +636,13 @@ static void hours() {
   tap(180, 333);
   assert(!app::listening && !taken());
   run(1000);
+  if (const int before = app::castNow; app::castCount > 1) {
+    run(1300, 30, 180, true);
+    assert(app::castNow != before && !strcmp(app::agent, cast.head->name));
+    run(1000);
+    app::invite(before);
+    run(1000);
+  }
 }
 
 // The character an interrupted flash leaves behind is noticed, wherever it broke off.

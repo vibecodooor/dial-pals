@@ -97,6 +97,8 @@ void invite(int next) {
     return;
   castNow = next;
   cast.open(casts[next]);
+  if (!strchr(agent, '/')) // Without a chat to show, it is the name above the head.
+    snprintf(agent, sizeof(agent), "%s", cast.head->name);
   face.unpacked = -1;
   motion.enter(now);
 }
@@ -328,6 +330,9 @@ void render() {
   if (wasNight && !night)
     morning = now; // Time asleep last night does not count towards the first nap.
   wasNight = night;
+  constexpr uint32_t aDay = 86400000;
+  if (now - activity > aDay) // Or the counter would come round after 49 days, as if somebody had just been here.
+    activity = now - aDay;
 
   // At night the work of the agents does not keep him up when nobody is there. By day he shows it and waves.
   const bool resting = night && !day.here && !page.open && now - activity > 60000;
@@ -340,7 +345,9 @@ void render() {
   if (mood != Mood::Need && mood != Mood::Failed && mood != Mood::Busy &&
       motion.play == Motion::Play::Pet && motion.stage() > 0)
     text = tell(Say::Purr);
-  if (notice && now - noticeAt < noticeFor)
+  if (notice && now - noticeAt >= noticeFor)
+    notice = nullptr;
+  if (notice)
     text = notice;
   if (listening)
     mood = Mood::Voice;
@@ -360,10 +367,13 @@ void render() {
   };
   static Window windows[16];
   int changed = 0;
+  bool whole = false; // Then no part has to be sent on its own.
   auto mark = [&](int left, int top, int right, int bottom) {
-    if (changed == 16)
+    whole = whole || changed == 16 || (!left && !top && right == Face::W - 1 && bottom == Face::W - 1);
+    if (whole)
       windows[0] = {0, 0, Face::W - 1, Face::W - 1}, changed = 1;
-    windows[changed++] = {left, top, right, bottom};
+    else
+      windows[changed++] = {left, top, right, bottom};
   };
   const bool was = page.visible(), named = browsing && *texts.get('n');
   if (was) {
