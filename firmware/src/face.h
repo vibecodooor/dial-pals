@@ -309,9 +309,25 @@ struct Face {
       for (int i = std::max(0, -x); i < std::min(s.width, W - x); ++i)
         if (const int alpha = s.alpha[j * s.width + i]) {
           uint16_t &dest = pixels[(y + j) * W + x + i];
-          dest = over(s.colour[j * s.width + i], dest, alpha);
+          const uint16_t color = s.colour[j * s.width + i];
+          dest = alpha == 16 ? color : over(color, dest, alpha);
         }
     return {x, y, x + s.width - 1, y + s.height - 1, 0};
+  }
+  // Keep the part of a row where both neighbours lie on the sprite.
+  static void clip(int at, int step, int size, int &first, int &end) {
+    const int limit = (size - 1) * 65536;
+    if (step < 0)
+      at = limit - 1 - at, step = -step;
+    if (at >= limit || (!step && at < 0)) {
+      end = 0;
+      return;
+    }
+    if (!step)
+      return;
+    if (at < 0)
+      first = std::max(first, (step - 1 - at) / step);
+    end = std::min(end, (limit - at + step - 1) / step);
   }
   // Draw a sprite with its point (px, py) at (x, y), turned by a small angle.
   Patch pin(const Sprite &s, float px, float py, float x, float y, float cs, float sn, bool flip) {
@@ -326,32 +342,45 @@ struct Face {
     const int left = std::max(0, int(x0)), right = std::min(W - 1, int(x1) + 1);
     const int top = std::max(0, int(y0)), bottom = std::min(W - 1, int(y1) + 1);
     const int32_t du = side * cs * 65536, dv = -sn * 65536;
-    int l = W, t = W, r = -1, b = -1;
-    for (int j = top; j <= bottom; ++j) {
-      int32_t u = (px + side * ((left - x) * cs + (j - y) * sn)) * 65536;
-      int32_t v = (py - (left - x) * sn + (j - y) * cs) * 65536;
-      uint16_t *dest = pixels + j * W + left;
-      for (int i = left; i <= right; ++i, u += du, v += dv, ++dest) {
-        const int ui = u >> 16, vi = v >> 16;
-        if (ui < 0 || vi < 0 || ui >= s.width - 1 || vi >= s.height - 1)
+    auto rows = [&](int odd) {
+      int l = W, t = W, r = -1, b = -1;
+      for (int j = top + odd; j <= bottom; j += 2) {
+        int32_t u = (px + side * ((left - x) * cs + (j - y) * sn)) * 65536;
+        int32_t v = (py - (left - x) * sn + (j - y) * cs) * 65536;
+        int first = 0, end = right - left + 1;
+        clip(u, du, s.width, first, end);
+        clip(v, dv, s.height, first, end);
+        if (first >= end)
           continue;
-        const int at = vi * s.width + ui, fu = u >> 12 & 15, fv = v >> 12 & 15;
-        const uint8_t *q = s.alpha + at;
-        if (q[0] + q[1] + q[s.width] + q[s.width + 1] == 64) {
-          *dest = s.colour[at + (fu > 7) + (fv > 7) * s.width];
+        u += first * du, v += first * dv;
+        uint16_t *dest = pixels + j * W + left + first;
+        for (int i = left + first; i < left + end; ++i, u += du, v += dv, ++dest) {
+          const int ui = u >> 16, vi = v >> 16;
+          const int at = vi * s.width + ui, fu = u >> 12 & 15, fv = v >> 12 & 15;
+          const uint8_t *q = s.alpha + at;
+          const int cover = q[0] + q[1] + q[s.width] + q[s.width + 1];
+          if (!cover)
+            continue;
+          if (cover == 64) {
+            *dest = s.colour[at + (fu > 7) + (fv > 7) * s.width];
+            l = std::min(l, i), r = std::max(r, i), t = std::min(t, j), b = j;
+            continue;
+          }
+          const int alpha = ((q[0] * (16 - fu) + q[1] * fu) * (16 - fv) +
+                             (q[s.width] * (16 - fu) + q[s.width + 1] * fu) * fv + 128) >> 8;
+          if (!alpha)
+            continue;
+          const int solid = at + (fu > 7) + (fv > 7) * s.width;
+          *dest = over(s.colour[s.alpha[solid] ? solid : at], *dest, alpha);
           l = std::min(l, i), r = std::max(r, i), t = std::min(t, j), b = j;
-          continue;
         }
-        const int alpha = ((q[0] * (16 - fu) + q[1] * fu) * (16 - fv) +
-                           (q[s.width] * (16 - fu) + q[s.width + 1] * fu) * fv + 128) >> 8;
-        if (!alpha)
-          continue;
-        const int solid = at + (fu > 7) + (fv > 7) * s.width;
-        *dest = over(s.colour[s.alpha[solid] ? solid : at], *dest, alpha);
-        l = std::min(l, i), r = std::max(r, i), t = std::min(t, j), b = j;
       }
-    }
-    return {l, t, r, b, 0};
+      return Patch{l, t, r, b, 0};
+    };
+    Patch even, odd;
+    dial::cores.together([&] { even = rows(0); }, [&] { odd = rows(1); });
+    return {std::min(even.left, odd.left), std::min(even.top, odd.top),
+            std::max(even.right, odd.right), std::max(even.bottom, odd.bottom), 0};
   }
   void hat(const Pose &pose, const Rig &rig) {
     if (pose.hat == Hat::None)
