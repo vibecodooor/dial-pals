@@ -320,6 +320,7 @@ class Bridge:
         self.requests, self.asked, self.crew = {}, set(), []
         self.moments = []
         self.refresh_at = self.flash_until = self.used_until = 0
+        self.touched = -day.AWAY  # When somebody last used the dial. That counts as being there, too.
         self.flash_code = None
         self.offline = self.listening = False
         self.aloud, self.reading = False, None
@@ -359,7 +360,7 @@ class Bridge:
         self.dial.refresh(items, now)
         local = datetime.now().astimezone()
         left = self.presence.left
-        greeting = self.presence.update(day.idle_seconds(), local)
+        greeting = self.presence.update(min(day.idle_seconds(), now - self.touched), local)
         self.moments = [m for m in self.moments if self.presence.here and (m[1].act == "arrive" or now < m[0] + 15)]
         if greeting:
             self.moments = [(now, greeting)]
@@ -725,7 +726,12 @@ class Bridge:
         )
         state = self.dial.state(override)
         event = self.screen.poll(state)
-        if self.card or self.live or event.turns or event.tap or event.away or event.aloud or event.helper is not None:
+        touched = event.mode == "listen" or event.turns or event.tap or event.away or event.aloud or event.helper is not None
+        if touched:
+            self.touched = now
+            if not self.presence.here:
+                self.refresh_at = 0
+        if self.card or self.live or touched:
             self.used_until = now + 5
         shown = (event.mode, *state.split()[1:])
         if shown != self.shown:

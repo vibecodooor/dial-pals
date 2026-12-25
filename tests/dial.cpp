@@ -547,9 +547,12 @@ static void morning() {
   assert(app::mood == Mood::Need && !buzzes);
   skip(90000);
   assert(app::mood == Mood::Sleep);
+  // In the morning he asks for you again, and he keeps on until somebody comes.
   assert(order("A1 DAY 420 465 980 0 0 0 0"));
   run(500);
-  assert(app::motion.performing(Motion::waking()));
+  assert(app::mood == Mood::Need);
+  skip(3600000);
+  assert(app::mood == Mood::Need && light > 50);
   host = "A1 work 1 1 Agent";
   run(200);
   assert(app::mood == Mood::Working);

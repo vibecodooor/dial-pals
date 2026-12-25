@@ -672,6 +672,16 @@ class BridgeTests(Database):
         self.step(200)
         self.assertIsNone(self.dev.card)
 
+    def test_a_hand_on_the_dial_counts_as_being_there(self):
+        self.idle = 2000
+        self.step(2)
+        self.ask("b", question("OK?", "OK"))
+        self.step(2, count=5)
+        self.assertIsNone(self.dev.card)
+        self.dev.turns = 1
+        self.step(count=3)
+        self.assertIsNotNone(self.dev.card)
+
     @patch("bridge.datetime")
     def test_morning_survives_a_lost_connection(self, clock):
         clock.now.return_value = datetime(2030, 3, 5, 23).astimezone()

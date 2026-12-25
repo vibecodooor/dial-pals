@@ -329,8 +329,9 @@ void render() {
     morning = now; // Time asleep last night does not count towards the first nap.
   wasNight = night;
 
-  const bool waiting = day.known && !day.here && !page.open && now - activity > 60000;
-  const Status &shown = waiting && (night || status->mood == Mood::Need) ? states[0] : *status;
+  // At night the work of the agents does not keep him up when nobody is there. By day he shows it and waves.
+  const bool resting = night && !day.here && !page.open && now - activity > 60000;
+  const Status &shown = resting ? states[0] : *status;
   const bool idle = !online || shown.mood == Mood::Sleep || (day.known && shown.mood == Mood::Home);
   const uint32_t alone = std::min(now - activity, now - morning);
   const uint32_t asleep = idle && !page.open ? day.slept(alone, now, online) : 0;
