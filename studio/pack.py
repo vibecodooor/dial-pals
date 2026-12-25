@@ -101,6 +101,9 @@ def encode(frame, palette):
 
 def build(*, id, name, frames, anatomy, items, touch, arms, ears, detail, cheek=0):
     """anatomy: one tuple per drawing in the order of the struct. items: picture, pin and bobble by name."""
+    for field, value, limit in (("id", id, 11), ("name", name, 19)):
+        if not isinstance(value, str) or not value or "\0" in value or len(value.encode()) > limit:
+            raise ValueError(f"{field} must be 1 to {limit} UTF-8 bytes with no null character.")
     palette = make_palette(frames)
     shown = palette.copy()
     block = bytearray(struct.calcsize(HEADER))
@@ -144,4 +147,11 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) != 3:
+        sys.exit("Use python3 dial.py pack ringo or another character name.")
+    try:
+        main()
+    except FileNotFoundError as error:
+        sys.exit(f"Run python3 dial.py draw or supply the missing file {Path(error.filename).name}.")
+    except (OSError, KeyError, ValueError, TypeError, IndexError, struct.error) as error:
+        sys.exit(f"Cannot pack {Path(sys.argv[1]).name} ({error})")

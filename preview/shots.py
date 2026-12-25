@@ -30,7 +30,10 @@ def play(casts, lines, step=33, host="A1 idle 0 0 Codex"):
         def tick(x=0, y=0, down=0, clicks=0):
             app.stdin.write(f"{host}\n{step} {x} {y} {down} {clicks}\n".encode())
             app.stdin.flush()
-            return app.stdout.read(SIDE * SIDE * 2)
+            frame = app.stdout.read(SIDE * SIDE * 2)
+            if len(frame) != SIDE * SIDE * 2:
+                raise SystemExit(app.wait() or 1)
+            return frame
 
         frame, film = tick(), False
         for line in lines:
@@ -74,10 +77,17 @@ def film(frames, target, side):
 
 def main():
     casts, script, target = sys.argv[1].split(","), Path(sys.argv[2]).read_text().splitlines(), sys.argv[3]
+    if len(sys.argv) > 4 and (not sys.argv[4].isdecimal() or int(sys.argv[4]) < 1):
+        sys.exit("Use a positive number for the columns or width.")
     size = int(sys.argv[4]) if len(sys.argv) > 4 else 0
     if target.endswith(".webp"):
-        return film(list(play(casts, script, STEP)), target, size or SIDE)
+        frames = list(play(casts, script, STEP))
+        if not frames:
+            sys.exit("Add a shot or film to the script to save a picture.")
+        return film(frames, target, size or SIDE)
     shots = [picture(frame) for frame in play(casts, script)]
+    if not shots:
+        sys.exit("Add a shot to the script to save a picture.")
     columns = size or 5
     rows = -(-len(shots) // columns)
     sheet = Image.new("RGB", (columns * (SIDE + 8), rows * (SIDE + 8)), (24, 24, 28))
@@ -87,4 +97,11 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BrokenPipeError:
+        sys.exit(1)  # The host reports the bad character.
+    except FileNotFoundError as error:
+        sys.exit(f"Cannot find {error.filename}.")
+    except (IndexError, ValueError, OSError) as error:
+        sys.exit(f"Cannot take pictures ({error}).")

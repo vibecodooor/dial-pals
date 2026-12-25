@@ -2,17 +2,17 @@
 
 A character is one folder with 88 pictures, a table of points and a wardrobe. `dial.py pack` turns it into one file for the dial.
 
-```sh
-python3 dial.py pack ringo                         # studio/characters/ringo.json -> cast/ringo.cast
-python3 dial.py preview --cast ringo               # meet the result
-```
+To try the characters that come with the project, run `python3 dial.py preview --cast ringo` or `python3 dial.py preview --cast olive`.
 
 ## Draw Ringo and Olive
 
-Both are built entirely by the scripts in `blender/`, down to every hair. No models or textures are loaded.
+The finished characters are in `cast/`. To change them, first draw the pictures with Blender 5.3. Run these commands from the project root. If Blender is outside your path, set `BLENDER` to its executable.
 
 ```sh
-BLENDER=/path/to/blender python3 dial.py draw      # Blender 5.3, about ten minutes
+python3 dial.py draw                              # about ten minutes
+python3 dial.py pack ringo                        # replaces cast/ringo.cast
+python3 dial.py shots ringo docs/scenes.txt ringo.png
+python3 dial.py preview --cast ringo
 ```
 
 The pictures land in `build/cast`. A single pose takes a few seconds:
@@ -68,7 +68,7 @@ L and R mean left and right in the picture.
 
 **The wardrobe** is a folder with hats, bobbles, three little helpers and `props.json`. The one from `build.sh` fits any head, because hats are scaled and turned with it.
 
-**The recipe** in `characters/` names everything. `ears` is `upright`, `hanging` or `none` and decides how they swing:
+**The recipe** in `studio/characters/` names everything. Leave room for the end of each string. Use at most 11 UTF-8 bytes for `id` and 19 for `name`. Set `ears` to `upright`, `hanging` or `none` to choose how they swing.
 
 ```json
 {
@@ -81,4 +81,4 @@ L and R mean left and right in the picture.
 }
 ```
 
-`python3 dial.py test` then plays a day with every character in `cast/` and reports jumps.
+For a recipe named `studio/characters/milo.json`, run `python3 dial.py pack milo`. Then `python3 dial.py test` plays a day with every character in `cast/` and reports jumps.

@@ -74,7 +74,9 @@ This fetches [Tiny Voca](https://github.com/marselnenaj/tiny-voca-de), a voice f
 
 ## T3 Code
 
-`"source": "t3"` needs no hooks. The bridge reads T3's local database without changing it and adds what hooks cannot do: open a chat on the computer, dictate into any chat, answer questions with fixed choices, and give your character a chat of its own that distributes work. Permission requests are never answered from the dial.
+`"source": "t3"` needs no hooks. The bridge reads T3's local database without changing it. You can open a chat on the computer, dictate into any chat, answer questions with fixed choices, and give your character a chat of its own that distributes work.
+
+Answer on the computer if the dial cannot show the whole question or tell the choices apart. Permission requests always stay on the computer.
 
 ## Your own source
 

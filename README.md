@@ -88,7 +88,7 @@ It draws straight into memory without a graphics library. Both cores share the w
 
 ## Good to know
 
-- The program was tested on one board, with one character built in (`dial.py build --cast`). `flash` puts both characters into the data area. That part ran in the preview, not on a board yet, so make a backup first.
+- The program was tested on one board, with one character built in (`python3 dial.py build --cast ringo`). `flash` puts both characters into the data area. That part ran in the preview, not on a board yet, so make a backup first.
 - The knob has no speaker. The voice comes out of your computer or a Bluetooth speaker connected to it.
 - The bridge runs on macOS. Linux should work, but nobody has tried it. Your presence at the computer is only noticed on macOS.
 - The dial talks to your computer over the cable only, Wi-Fi and Bluetooth stay off. Your words and the answers go to the agent or the command you chose, and to nobody else. The voice runs on your computer.

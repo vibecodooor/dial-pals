@@ -48,7 +48,7 @@ def python():
 def hooks(agent):
     """The part of the agent's settings that makes it report to the dial."""
     # An agent would take an error as a veto. It must work on when this folder is moved or gone.
-    command = shlex.join([sys.executable, str(ROOT / "bridge/hook.py"), agent]) + " || exit 0"
+    command = shlex.join(["python3", str(ROOT / "bridge/hook.py"), agent]) + " || exit 0"
     hook = {"type": "command", "command": command, "timeout": 5}
     return json.dumps({"hooks": {event: [{"hooks": [hook]}] for event in EVENTS[agent].split()}}, indent=2)
 
@@ -60,12 +60,19 @@ def setup():
     run("arduino-cli", "lib", "install", "GFX Library for Arduino@1.7.0")
 
 
+def cast_file(name):
+    file = Path(name).expanduser() if str(name).endswith(".cast") else ROOT / "cast" / f"{name}.cast"
+    if not file.is_file():
+        raise SystemExit(f"Cannot find {name} in cast/ or as a .cast file.")
+    return file
+
+
 def build(cast=None):
     """With a cast, that character becomes part of the program and needs no data area."""
     home = Path.home().as_posix()
     flags = f'"-ffile-prefix-map={ROOT.as_posix()}=." "-ffile-prefix-map={home}=~"'
     if cast:
-        data = Path(cast).read_bytes()
+        data = cast_file(cast).read_bytes()
         (BUILD / "built-in.cast").write_bytes(data)  # The number makes sure that a new character is noticed.
         flags += f' -DBUILT_IN_CAST={zlib.crc32(data)}u "-Wa,-I{BUILD.as_posix()}"'
     run(
@@ -83,8 +90,7 @@ def collect(names):
     """All characters behind each other in one file for the data area."""
     block = bytearray(16)
     for name in names:
-        file = Path(name) if name.endswith(".cast") else ROOT / "cast" / f"{name}.cast"
-        block += file.read_bytes()
+        block += cast_file(name).read_bytes()
         block += bytes(-len(block) % 16)
     if len(block) > ROOM:
         raise SystemExit("Too many characters for the data area.")
@@ -106,7 +112,7 @@ def everyone():
 
 
 def flash(port, names, provision):
-    program, casts = build(), collect(names)
+    casts, program = collect(names), build()
     pieces = [hex(APP), program, hex(CASTS), casts]
     if provision:
         core = next(OUT.glob("*.bootloader.bin")), next(OUT.glob("*.partitions.bin"))
@@ -116,8 +122,11 @@ def flash(port, names, provision):
 
 
 def shots(args):
+    if len(args) not in (3, 4):
+        raise SystemExit("Use python3 dial.py shots ringo docs/scenes.txt sheet.png [columns].")
+    casts = ",".join(str(cast_file(name)) for name in args[0].split(","))
     host()
-    run(python(), ROOT / "preview/shots.py", *args)
+    run(python(), ROOT / "preview/shots.py", casts, *args[1:])
 
 
 def draw():
@@ -125,7 +134,10 @@ def draw():
 
 
 def pack(name):
-    run(python(), ROOT / "studio/pack.py", ROOT / f"studio/characters/{name}.json", ROOT / f"cast/{name}.cast")
+    recipe = ROOT / "studio/characters" / f"{name}.json"
+    if Path(name).name != name or not recipe.is_file():
+        raise SystemExit(f"Cannot find a recipe for {name} in studio/characters/.")
+    run(python(), ROOT / "studio/pack.py", recipe, ROOT / "cast" / f"{name}.cast")
 
 
 def backup(port, file):
@@ -230,7 +242,7 @@ def main():
     elif args.command == "hooks":
         print(hooks(args.agent))
     else:
-        files = [n if n.endswith(".cast") else ROOT / "cast" / f"{n}.cast" for n in args.cast]
+        files = [cast_file(n) for n in args.cast]
         run(sys.executable, ROOT / "preview/preview.py", host(), *files)
 
 
@@ -241,5 +253,7 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         sys.exit(130)
-    except (OSError, subprocess.CalledProcessError) as error:
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)  # The command already said what went wrong.
+    except OSError as error:
         sys.exit(str(error))
