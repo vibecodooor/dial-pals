@@ -83,10 +83,10 @@ Measured on the board over the cable, with the character built into the program:
 
 | Scene | Ringo | Olive |
 | --- | --- | --- |
-| standing | 44 pictures a second | 47 |
-| at work | 42 | 45 |
-| at work, with snow, a hat and two chicks | 33 | 35 |
-| a page of glass opens | 31 | 31 |
+| standing | 46 pictures a second | 49 |
+| at work | 42 | 46 |
+| at work, with snow, a hat and two chicks | 33 | 37 |
+| a page of glass opens | 32 | 34 |
 
 It draws straight into memory without a graphics library. Both cores share the work, and only the parts that changed go to the display. When the light or the season changes, the new land is painted in the background and fades in over a few seconds, so the character never stands still for it.
 
