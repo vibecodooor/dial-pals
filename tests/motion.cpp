@@ -69,6 +69,32 @@ static void order() {
   assert(tightest > -.05f && widest < 3.5f);
 }
 
+// The brim can reach into the other core's rows, especially when he curls up.
+static void hats() {
+  for (int index : {78, 79}) {
+    if (index >= cast.head->poses)
+      continue;
+    Pose pose;
+    pose.index = index;
+    face.unpack(index);
+    for (Hat hat : {Hat::Santa, Hat::Nightcap}) {
+      pose.hat = hat;
+      const Rig rig(pose);
+      std::fill(screen.begin(), screen.end(), 0);
+      face.band(rig, 0, 0, Face::W / Face::cell);
+      face.hat(pose, rig);
+      const auto whole = screen;
+      for (int share : {104, 128, 168}) {
+        face.share = share;
+        std::fill(screen.begin(), screen.end(), 0);
+        face.body(pose);
+        assert(screen == whole);
+      }
+    }
+  }
+  face.share = 128;
+}
+
 // Every drawing at the joint limits stays on the screen, and its hat with it.
 static void bounds() {
   for (int index = 0; index < cast.head->poses; ++index)
@@ -158,6 +184,7 @@ int main(int argc, char **argv) {
     assert(file.size() > sizeof(Cast::Header) && cast.open(file.data()));
     face.unpacked = -1;
     puts(cast.head->name);
+    hats();
     order();
     bounds();
     scenes();
