@@ -21,15 +21,13 @@ constexpr Habit habits[] = {
     {28, 6, 90000, 0x060918, 0x121a40, 0x1d2546, 0x3f4f86},    // Night
 };
 
-// What stands around him. The scenery is painted again whenever this changes.
+// What stands around him.
 struct World {
   Phase phase = Phase::Evening;
   uint8_t season = Autumn, orb = 0; // The sun or moon goes round the ring once a day.
   bool light = false, festive = false;
-  bool operator==(const World &o) const {
-    return phase == o.phase && season == o.season && orb == o.orb && light == o.light &&
-           festive == o.festive;
-  }
+  bool sameLand(const World &o) const { return phase == o.phase && season == o.season && festive == o.festive; }
+  bool sameSky(const World &o) const { return orb == o.orb && light == o.light; }
 };
 
 struct Day {

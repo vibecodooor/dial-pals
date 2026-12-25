@@ -16,8 +16,8 @@ struct Colour {
   uint16_t pixel() const { return Brush::rgb(byte(r) << 16 | byte(g) << 8 | byte(b)); }
 };
 
-// The little world he lives in. It is painted once and kept until the hour or the season changes, so
-// it may take its time: rolling hills with light on their crests, soft clouds, trees and stars.
+// The little world he lives in. It is painted ahead when the hour or the season changes, so it may
+// take its time: rolling hills with light on their crests, soft clouds, trees and stars.
 struct Scenery {
   static constexpr int W = Brush::W;
   struct Hour {
@@ -149,7 +149,7 @@ struct Scenery {
     halo(to, x - r * .35f, y - r * .4f, r * .8f, c.to(0xffffff, .5f), .45f);
   }
 
-  static void land(uint16_t *to, const World &w) {
+  static void land(uint16_t *to, const World &w, bool alone) {
     const Hour &hour = hours[int(w.phase)];
     const Land &land = lands[w.season & 3];
     const auto seen = [&](Colour c, float mist) { return hour.tint.lit(.8f).to(c, hour.sun).to(hour.horizon, mist); };
@@ -161,7 +161,7 @@ struct Scenery {
     const auto ridge = std::make_unique<Ridge[]>(W);
     for (int x = 0; x < W; ++x)
       ridge[x] = {farHill(x), middleHill(x), nearHill(x)};
-    dial::cores.split(0, W, 24, [&](int from, int end) {
+    const auto rows = [&](int from, int end) {
       for (int y = from; y < end; ++y) {
         const float t = y * (1.f / 236), low = std::max(0.f, t * 2 - 1);
         const Colour sky = t < .5f ? hour.top.to(hour.middle, smooth(t * 2)) : hour.middle.to(hour.horizon, std::min(1.f, low * low * .4f + low * .6f));
@@ -189,14 +189,16 @@ struct Scenery {
           to[y * W + x] = grained(c, x, y);
         }
       }
-    });
+    };
+    alone ? rows(0, W) : dial::cores.split(0, W, 24, rows);
   }
 
-  static void paint(uint16_t *to, const World &w) {
+  // "Alone" stays on the core that calls it, because only the loop may ask the other one for help.
+  static void paint(uint16_t *to, const World &w, bool alone) {
     const Hour &hour = hours[int(w.phase)];
     const Land &ground = lands[w.season & 3];
     const bool winter = w.season == Winter, white = winter || w.festive;
-    land(to, w);
+    land(to, w, alone);
     for (int i = 0; hour.stars > 0 && i < 40; ++i) {
       const int x = 30 + (i * 79 + i * i * 7) % 300, y = 34 + (i * 67) % 178;
       if ((x - 180) * (x - 180) + (y - 180) * (y - 180) > 25000 || y > 214)

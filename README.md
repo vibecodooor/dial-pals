@@ -82,7 +82,7 @@ Measured on the board over the cable, with the character built into the program:
 | at work, with snow, a hat and two chicks | 33 | 35 |
 | a page of glass opens | 31 | 31 |
 
-It draws straight into memory without a graphics library. Both cores share the work, and only the parts that changed go to the display.
+It draws straight into memory without a graphics library. Both cores share the work, and only the parts that changed go to the display. When the light or the season changes, the new land is painted in the background and fades in over a few seconds, so the character never stands still for it.
 
 ## Good to know
 

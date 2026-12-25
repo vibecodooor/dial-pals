@@ -57,7 +57,6 @@ Face face{};
 Gesture gesture;
 Texts texts;
 Page page{face};
-Ink pen; // For the few words on the scene.
 const Status *status = states;
 char agent[36] = "";
 uint32_t frames = 0;
@@ -377,8 +376,8 @@ void render() {
   static int light = 0;
   const Habit &habit = motion.day.habit(now);
   const bool dim = asleep > 12000;
-  if (const int wanted = dim ? habit.dim : habit.bright; wanted != light)
-    dial::setBrightness(light = wanted);
+  if (const int wanted = dim ? habit.dim : habit.bright; wanted != light) // It fades slowly and wakes quickly.
+    dial::setBrightness(light = light ? light + std::clamp(wanted - light, -1, 4) : wanted);
   interval = dim ? 100 : page.moving ? 14 : 16;
 #ifdef ARDUINO
   drawUs = micros() - start;
@@ -484,8 +483,8 @@ bool ready() {
   for (const auto &pane : page.glass.panes)
     if (!pane.sheet || !pane.still)
       return false;
-  return face.pixels && face.hidden && face.backdrop && face.stage && face.art && page.glass.soft && page.title.mask &&
-         page.choice.mask && page.body.mask && pen.mask && texts.text;
+  return face.pixels && face.hidden && face.backdrop && face.coming && face.stage && face.art && page.glass.soft && page.title.mask &&
+         page.choice.mask && page.body.mask && face.name.mask && face.words.mask && texts.text;
 }
 
 // The memory for all pictures. The drawing he moves in right now belongs into the fast one.
@@ -507,6 +506,7 @@ void begin() {
     return;
   face.pixels = room<uint16_t>(screen);
   face.backdrop = room<uint16_t>(screen);
+  face.coming = room<uint16_t>(screen);
   face.stage = room<uint16_t>(screen);
   face.hidden = room<uint16_t>(4 * Face::orbR * Face::orbR);
   for (auto &pane : page.glass.panes) {
@@ -514,7 +514,7 @@ void begin() {
     pane.still = room<uint16_t>(screen);
   }
   page.glass.soft = room<uint8_t>(Glass::softBytes);
-  for (Ink *ink : {&page.title, &page.choice, &page.body, &pen})
+  for (Ink *ink : {&page.title, &page.choice, &page.body, &face.name, &face.words})
     ink->mask = room<uint8_t>(Ink::bytes);
   texts.text = room<char[Texts::longest + 1]>(Texts::slots);
   size_t largest = 0;
@@ -530,12 +530,6 @@ void begin() {
 #ifdef ARDUINO
   page.glass.start();
 #endif
-  face.sign = [](uint16_t *to, const Dock &dock) {
-    pen.label(dock.title, 25, 200);
-    pen.lay(to, 0, 0, Face::rgb(Face::ice), 1, 0, pen.deep);
-    pen.label(dock.caption, Face::captionY - 10, 226);
-    pen.lay(to, 0, 0, Face::rgb(Face::snow), 1, 0, pen.deep);
-  };
   render();
 }
 

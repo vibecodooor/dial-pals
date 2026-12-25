@@ -116,6 +116,7 @@ struct Glass {
     auto work = [](void *ctx) {
       auto &self = *static_cast<Glass *>(ctx);
       for (;;) {
+        self.face.paintAhead();
         for (Pane &p : self.panes)
           if (self.stale(p))
             self.prepare(p);
@@ -124,6 +125,7 @@ struct Glass {
     };
     if (xTaskCreatePinnedToCore(work, "glass", 4096, this, 1, &worker, 0) != pdPASS)
       worker = nullptr;
+    face.worker = worker != nullptr;
   }
 #else
   static constexpr bool worker = false;

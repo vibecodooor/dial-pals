@@ -10,7 +10,11 @@ static std::vector<uint16_t> glass(360 * 360);
 static int buzzes = 0, purrs = 0, pushes = 0;
 void dial::buzz() { ++buzzes; }
 void dial::purr() { ++purrs; }
-void dial::setBrightness(int) {}
+static int light = 0, darker = 0;
+void dial::setBrightness(int percent) {
+  darker = std::max(darker, light - percent);
+  light = percent;
+}
 void dial::push(const uint16_t *picture, int left, int top, int right, int bottom) {
   assert(left >= 0 && top >= 0 && right < 360 && bottom < 360 && left <= right && top <= bottom);
   ++pushes;
@@ -46,14 +50,14 @@ static void same() {
 }
 // What moved is painted over the old picture. Painted from nothing, the same moment must look the same.
 static void afresh() {
-  static std::vector<uint16_t> pixels(360 * 360), stage(app::face.backdrop, app::face.backdrop + 360 * 360);
+  static std::vector<uint16_t> pixels(360 * 360), stage(360 * 360);
   if (app::page.visible())
     return;
   Face face = app::face;
   face.pixels = pixels.data(), face.stage = stage.data();
-  std::copy_n(face.backdrop, 360 * 360, face.stage);
-  face.docked = {};
-  face.fresh();
+  std::fill_n(face.patch, int(Face::Slots), Patch{});
+  std::fill(face.covered, face.covered + 45, Face::Strip{});
+  face.lay();
   face.draw(app::now, app::mood, 0, app::pose, app::dock, app::motion.day);
   app::face.unpacked = -1; // They share the drawing.
   int left = 360, top = 360, right = -1, bottom = -1, wrong = 0;
@@ -377,12 +381,91 @@ static void talking() {
   run(3000);
 }
 
+// The land changes softly, and he goes on moving while it is painted.
+static void dusk() {
+  using Change = Face::Change;
+  Face &face = app::face;
+  host = "A1 home 1 4 Codex";
+  assert(order("A1 DAY 900 464 965 1 0 1 0"));
+  run(6600);
+  assert(face.change == Change::None && face.world.phase == Phase::Day);
+  face.worker = true; // As on the dial, where somebody else paints.
+  assert(order("A1 DAY 950 464 965 1 0 1 0"));
+  int before = pushes;
+  run(600);
+  assert(face.change == Change::Asked && face.world.phase == Phase::Day && pushes > before + 10);
+  face.paintAhead();
+  assert(face.change == Change::Painted);
+  std::vector<uint16_t> last(face.stage, face.stage + 360 * 360);
+  int steps = 0, widest = 0;
+  for (int i = 0; i < 270; ++i) {
+    run(25);
+    int most = 0;
+    for (int k = (Face::titleY + 24) * 360; k < Face::dockTop * 360; ++k) { // The writing may change meanwhile.
+      const int a = last[k], b = face.stage[k];
+      most = std::max({most, std::abs((a >> 11) - (b >> 11)), std::abs((a >> 6 & 31) - (b >> 6 & 31)), std::abs((a & 31) - (b & 31))});
+    }
+    steps += most > 0;
+    widest = std::max(widest, most);
+    std::copy_n(face.stage, 360 * 360, last.begin());
+  }
+  assert(face.change == Change::None && face.world.phase == Phase::Dusk && steps >= 25 && widest <= 2);
+
+  // Far from everything else there is never more than one sun, even when the clock jumps.
+  const auto sunAt = [&](int orb) {
+    const float a = (orb * 6 - 720) * .0043633f;
+    const int c = face.stage[int(180 - 166 * std::cos(a)) * 360 + int(180 + 166 * std::sin(a))];
+    return (c >> 11) > 27 && (c >> 6 & 31) > 22 && (c & 31) < 16;
+  };
+  for (bool worker : {false, true}) {
+    face.worker = worker;
+    assert(sunAt(950 / 6) && order("A1 DAY 700 464 965 1 0 1 0"));
+    run(100);
+    face.paintAhead();
+    run(100);
+    assert(face.change == Change::Fading && sunAt(700 / 6) && !sunAt(950 / 6));
+    run(6600);
+    assert(order("A1 DAY 950 464 965 1 0 1 0"));
+    run(100);
+    face.paintAhead();
+    run(6600);
+  }
+
+  // Sun and moon take turns without a new land.
+  before = face.scenery;
+  assert(order("A1 DAY 966 464 965 1 0 1 0"));
+  run(100);
+  assert(face.change == Change::None && !face.world.light && face.scenery > unsigned(before));
+
+  // The clock is set back before the new land was shown. Nothing happens.
+  assert(order("A1 DAY 1200 464 965 1 0 1 0"));
+  run(100);
+  face.paintAhead();
+  assert(order("A1 DAY 966 464 965 1 0 1 0"));
+  run(100);
+  assert(face.change == Change::None && face.world.phase == Phase::Dusk);
+
+  // A page opens while the land fades. Behind it everything is finished.
+  assert(order("A1 DAY 1200 464 965 1 0 1 0"));
+  run(100);
+  face.paintAhead();
+  run(500);
+  assert(face.change == Change::Fading);
+  put('b', "Now?");
+  assert(order("A1 SHOW 21 c 1 0"));
+  run(1200);
+  assert(app::page.visible() && order("A1 HIDE"));
+  run(1200);
+  assert(!app::page.visible() && face.change == Change::None && face.world.phase == Phase::Evening);
+  face.worker = false;
+}
+
 static void hours() {
   // At night, alone and with nothing to do, he falls asleep. A hand does not wake him, being let go does.
   host = "A1 idle 1 4 Codex";
   assert(order("A1 DAY 100 464 965 0 0 1 0"));
   run(120000);
-  assert(app::motion.mood == Mood::Sleep);
+  assert(app::motion.mood == Mood::Sleep && light == habits[int(Phase::Night)].dim && darker == 1);
   run(3000, 180, 150, true);
   assert(app::motion.asleep);
   run(50);
@@ -402,11 +485,12 @@ static void hours() {
   // Every hour, season and feast.
   for (int minute : {30, 450, 720, 950, 1200})
     for (int season = 0; season < 4; ++season)
-      for (int flags : {0, 2, 4, 8}) {
+      for (int flags : {0, 8, 2, 4}) {
         char line[40];
         snprintf(line, sizeof(line), "A1 DAY %d 464 965 %d %d 1 %d", minute, season, flags, season);
         assert(order(line));
-        run(75);
+        run(flags == 0 || flags == 2 ? 6600 : 75); // Only a feast changes the land.
+        assert(app::face.world.sameLand(app::motion.day.world(t)));
       }
 
   // Without the computer he lives on.
@@ -453,6 +537,7 @@ int main(int argc, char **argv) {
     visits();
     pages();
     talking();
+    dusk();
     hours();
     printf("%s passed. %d windows\n", cast.head->name, std::exchange(pushes, 0));
   }

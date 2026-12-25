@@ -1,10 +1,12 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include "brush.h"
+#include "ink.h"
 #include "motion.h"
 #include "phase.h"
 #include "scenery.h"
@@ -18,9 +20,6 @@ struct Dock {
   char title[48] = "", caption[96] = "";
   int half = 0; // Half the width of the caption's glass. Zero hides it.
   bool talk = false;
-  bool operator==(const Dock &o) const {
-    return half == o.half && talk == o.talk && !strcmp(title, o.title) && !strcmp(caption, o.caption);
-  }
   uint32_t look() const {
     uint32_t sum = 2166136261u + half * 2 + talk;
     for (const char *text : {title, caption})
@@ -37,7 +36,7 @@ struct Face {
   uint16_t *stage;    // The backdrop with the caption's glass and the button to talk.
   int unpacked = -1;
   World world;
-  volatile unsigned scenery = 0; // Counts repaints of the backdrop.
+  volatile unsigned scenery = 0; // Counts changes of the backdrop.
   Dock docked;
   static constexpr int W = 360, mostRows = 240;
   static constexpr int night = 0x090d24, snow = 0xfff9eb, ice = 0x9be6ef;
@@ -132,8 +131,38 @@ struct Face {
 
   // ---- Scenery ----
 
-  // Painting the land takes a quarter of a second, so it is only done when the light or the season
-  // changes. Sun and moon move on their own, and the piece of sky behind them is kept.
+  // Painting the land takes the dial half a second. A worker does it ahead of time while everything
+  // goes on, and then the new land fades in over the old one, one strip of it with every picture.
+  // Without a worker it is painted at once.
+  enum class Change : uint8_t { None, Asked, Painted, Fading };
+  static constexpr int fadeSteps = 32, strips = 6, fadeEnd = fadeSteps * strips, fadePace = 14;
+  static constexpr int edge(int i) { return i < strips ? i * 56 : W; } // Where strip i begins.
+  uint16_t *coming; // The next backdrop while it is painted, and the last one while it fades away.
+  World next;
+  volatile Change change = Change::None;
+  bool worker = false;
+  int faded = fadeEnd, strip = -1; // How many strips went one step on, and which one just did.
+  uint32_t fadedAt = 0;
+
+  static void draft(uint16_t *to, const World &w, bool alone) {
+    Scenery::paint(to, w, alone);
+    for (int i = 0; i < 60; ++i) {
+      int x, y;
+      dot(i, x, y);
+      Brush::disc(to, x, y, i % 5 ? 1.1f : 2, 0xffff, i % 5 ? .30f : .62f);
+    }
+  }
+  // The worker calls this again and again.
+  void paintAhead() {
+    if (change != Change::Asked)
+      return;
+    std::atomic_thread_fence(std::memory_order_acquire);
+    draft(coming, next, worker);
+    std::atomic_thread_fence(std::memory_order_release);
+    change = Change::Painted;
+  }
+
+  // Sun and moon move on their own, and the piece of sky behind them is kept.
   static constexpr int orbR = 29;
   uint16_t *hidden; // What the sun or moon covers.
   int orbX = -1, orbY = 0;
@@ -143,20 +172,9 @@ struct Face {
       copy(backdrop + y * W + from, hidden + (y - orbY + orbR) * 2 * orbR, (end - from) * 2);
     }
   }
-  void scenes(const World &w) {
-    World same = world;
-    same.orb = w.orb;
-    if (!scenery || !(same == w)) {
-      Scenery::paint(backdrop, w);
-      for (int i = 0; i < 60; ++i) {
-        int x, y;
-        dot(i, x, y);
-        Brush::disc(backdrop, x, y, i % 5 ? 1.1f : 2, 0xffff, i % 5 ? .30f : .62f);
-      }
-    } else {
+  void moveOrb(const World &w) {
+    if (orbX >= 0)
       behindOrb([](uint16_t *sky, uint16_t *kept, size_t bytes) { std::memcpy(sky, kept, bytes); });
-    }
-    world = w;
     // Around midnight the microphone is in the way. The moon waits beside it and goes on behind it.
     const float a = std::clamp((w.orb * 6 - 720) * .0043633f, -2.94f, 2.94f), x = 180 + 166 * std::sin(a), y = 180 - 166 * std::cos(a);
     orbX = std::lround(x), orbY = std::lround(y);
@@ -167,11 +185,81 @@ struct Face {
     } else {
       Scenery::moon(backdrop, x, y, 8.5f);
     }
-    std::fill(dots, dots + 60, 0);
-    std::memcpy(pixels, backdrop, W * W * 2);
-    std::memcpy(stage, backdrop, W * W * 2);
-    docked = {};
+    world.orb = w.orb, world.light = w.light;
     scenery = scenery + 1;
+  }
+  // Brings the scenery up to date. Returns whether the whole picture starts again from it.
+  bool follow(const World &w, uint32_t now) {
+    strip = -1;
+    if (!scenery) {
+      draft(backdrop, w, false);
+      world = w;
+      moveOrb(w);
+      lay();
+      return true;
+    }
+    if (change == Change::Fading && now - fadedAt >= fadePace) {
+      strip = faded % strips;
+      fadedAt = now;
+      if (++faded == fadeEnd)
+        change = Change::None;
+      lay(edge(strip), edge(strip + 1));
+    }
+    const bool moved = change != Change::Fading && !w.sameSky(world); // While the land fades, the sun waits.
+    if (moved)
+      moveOrb(w);
+    if (change == Change::None && !w.sameLand(world)) {
+      next = w;
+      std::atomic_thread_fence(std::memory_order_release);
+      change = Change::Asked;
+      if (!worker)
+        paintAhead();
+    }
+    if (change == Change::Painted) {
+      std::atomic_thread_fence(std::memory_order_acquire);
+      if (w.sameLand(next)) {
+        std::swap(backdrop, coming);
+        orbX = -1; // What was kept belongs to the other picture.
+        world = next;
+        moveOrb(w);
+        faded = 0;
+        fadedAt = now;
+        change = Change::Fading;
+      } else {
+        change = Change::None; // The clock was set again in the meantime.
+      }
+    }
+    if (moved)
+      lay();
+    return moved;
+  }
+  // These rows of the stage and of the picture, as the scenery alone makes them.
+  HOT void ground(int from, int end) {
+    for (int y = from; y < end; ++y) {
+      const int row = y * W, step = (faded + strips - 1 - std::min(y / edge(1), strips - 1)) / strips;
+      if (step == fadeSteps) {
+        std::memcpy(stage + row, backdrop + row, W * 2);
+        continue;
+      }
+      for (int i = row; i < row + W; ++i) {
+        const uint32_t c = blend(spread(coming[i]), spread(backdrop[i]), step);
+        stage[i] = c | c >> 16;
+      }
+    }
+  }
+  void lay(int from, int end) {
+    dial::cores.split(from, end, 15, [&](int first, int last) {
+      ground(first, last);
+      std::memcpy(pixels + first * W, stage + first * W, (last - first) * W * 2);
+    });
+    noTitle |= from <= titleY;
+    noDock |= end > dockTop;
+  }
+  unsigned laid = 0; // Counts how often the whole picture started again.
+  void lay() {
+    lay(0, W);
+    std::fill(dots, dots + 60, 0);
+    ++laid;
   }
   HOT void restore(int l, int t, int r, int b) {
     for (int y = t; y <= b; ++y)
@@ -179,21 +267,36 @@ struct Face {
   }
   // Writing and glass stay as they are for a long time, so they are part of the stage.
   static constexpr int titleY = 25, dockTop = captionY - captionR - 1, dockBottom = talkY + talkR + 2;
-  void (*sign)(uint16_t *to, const Dock &dock) = nullptr; // Writes title and caption.
+  Ink name, words; // The letters of title and caption. They are only set again when the text changes.
+  bool noTitle = true, noDock = true; // The scenery there is new, and nothing is written on it yet.
   void dress(const Dock &dock) {
+    static_assert(titleY + 24 <= edge(1) && dockTop >= edge(strips - 1)); // No strip cuts through the writing.
+    const bool title = strcmp(docked.title, dock.title), caption = strcmp(docked.caption, dock.caption);
+    const bool glass = caption || docked.half != dock.half || docked.talk != dock.talk;
     docked = dock;
-    std::memcpy(stage + titleY * W, backdrop + titleY * W, 24 * W * 2);
-    std::memcpy(stage + dockTop * W, backdrop + dockTop * W, (dockBottom - dockTop + 1) * W * 2);
-    if (dock.talk) {
-      Brush::drop(stage, 180, talkY, talkR, talkR, 0xffff, .16f);
-      microphone(stage, 180, talkY, 0xffff, .95f);
-    }
-    if (dock.half)
-      Brush::drop(stage, 180, captionY, dock.half, captionR, rgb(night), .62f);
-    if (sign)
-      sign(stage, dock);
-    restore(0, titleY, W - 1, titleY + 23);
-    restore(0, dockTop, W - 1, dockBottom);
+    if (title)
+      name.label(dock.title, titleY, 200);
+    if (caption)
+      words.label(dock.caption, captionY - 10, 226);
+    if (title || noTitle)
+      write(titleY, titleY + 24, noTitle, [&] { name.lay(stage, 0, 0, rgb(ice), 1, 0, name.deep); });
+    if (glass || noDock)
+      write(dockTop, dockBottom + 1, noDock, [&] {
+        if (dock.talk) {
+          Brush::drop(stage, 180, talkY, talkR, talkR, 0xffff, .16f);
+          microphone(stage, 180, talkY, 0xffff, .95f);
+        }
+        if (dock.half)
+          Brush::drop(stage, 180, captionY, dock.half, captionR, rgb(night), .62f);
+        words.lay(stage, 0, 0, rgb(snow), 1, 0, words.deep);
+      });
+  }
+  template <class Letters> void write(int from, int end, bool &bare, Letters letters) {
+    if (!bare)
+      dial::cores.split(from, end, 12, [&](int first, int last) { ground(first, last); });
+    letters();
+    bare = false;
+    restore(0, from, W - 1, end - 1);
   }
 
   // ---- Things he wears and meets ----
@@ -570,9 +673,7 @@ struct Face {
                        : mood == Mood::Sleep                         ? blue
                                                                      : mint;
     const World around = day.world(ms);
-    if (!scenery || !(around == world))
-      scenes(around);
-    else
+    if (!follow(around, ms))
       dial::cores.together(
           [&] {
             for (int i = 0; i < Slots; ++i)
@@ -581,8 +682,7 @@ struct Face {
             shear(W / cell / 2 + 3, W / cell);
           },
           [&] { shear(0, W / cell / 2 + 3); });
-    if (!(docked == dock))
-      dress(dock);
+    dress(dock);
     std::fill(covered, covered + W / cell, Strip{});
     std::fill(patch, patch + Slots, Patch{});
     note(Docked, 30, dockTop, W - 31, dockBottom, dock.look());
@@ -656,12 +756,15 @@ struct Face {
       if (covered[i].to > covered[i].from)
         restore(covered[i].from, i * cell, covered[i].to - 1, i * cell + cell - 1);
   }
-  // The page is gone. Start again from the plain scenery.
+  // The page is gone. Start again from the plain scenery, which had time to fade in behind the glass.
   void fresh() {
-    std::memcpy(pixels, stage, W * W * 2);
+    if (change == Change::Fading) {
+      faded = fadeEnd;
+      change = Change::None;
+    }
+    lay();
     std::fill(patch, patch + Slots, Patch{});
     std::fill(covered, covered + W / cell, Strip{});
-    std::fill(dots, dots + 60, 0);
   }
 
   static void dot(int i, int &x, int &y) {

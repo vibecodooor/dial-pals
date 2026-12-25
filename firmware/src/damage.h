@@ -5,13 +5,13 @@
 struct Damage {
   Patch last[Face::Slots];
   uint16_t dots[60] = {};
-  unsigned scenery = 0;
+  unsigned laid = 0;
 
   template <class Mark> void update(Mark mark, const Face &face, bool full) {
     int turned = 0;
     for (int i = 0; i < 60; ++i)
       turned += dots[i] != face.dots[i];
-    if (full || scenery != face.scenery || turned > 10) {
+    if (full || laid != face.laid || turned > 10) {
       mark(0, 0, Face::W - 1, Face::W - 1);
     } else {
       // On the dial, starting a separate display window costs more than a few thousand pixels.
@@ -36,6 +36,8 @@ struct Damage {
         else
           overflow = true;
       };
+      if (face.strip >= 0)
+        collect(0, Face::edge(face.strip), Face::W - 1, Face::edge(face.strip + 1) - 1);
       for (int i = 0; i < 60 && turned; ++i)
         if (dots[i] != face.dots[i]) {
           int x, y;
@@ -54,7 +56,7 @@ struct Damage {
     }
     std::copy_n(face.patch, int(Face::Slots), last);
     std::copy_n(face.dots, 60, dots);
-    scenery = face.scenery;
+    laid = face.laid;
   }
 
 private:
