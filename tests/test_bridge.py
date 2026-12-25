@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -19,7 +20,7 @@ from bridge import Boards, Bridge, Dial, FavoriteEar, read_clip
 from cards import LONGEST, Card, Choice, clip, plain, trim
 from config import Settings
 from source import Reply, Session, SourceError
-from speech import language, sentences
+from speech import Voice, language, sentences
 from voice import Speaker, feeling, level
 
 BERLIN = [52.5, 13.4]
@@ -972,6 +973,32 @@ class CardTests(unittest.TestCase):
 
 
 class VoiceTests(unittest.TestCase):
+    def test_short_cards_start_in_the_chosen_language(self):
+        voice = Voice.__new__(Voice)
+        voice.np = None
+        for voice.language in ("en", "de"):
+            with patch.object(voice, "read", side_effect=StopIteration) as read:
+                with self.assertRaises(StopIteration):
+                    voice.speak("Build green!", None)
+            read.assert_called_once_with("Build green!", voice.language, "neutral")
+
+    def test_a_failed_start_closes_both_pipes(self):
+        speaker = Speaker(Path("."))
+        with subprocess.Popen(["false"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as worker:
+            with patch("voice.subprocess.Popen", return_value=worker):
+                try:
+                    speaker.ask({})
+                except OSError:
+                    pass
+            self.assertTrue(worker.stdin.closed and worker.stdout.closed)
+
+    def test_stop_waits_for_the_player(self):
+        speaker = Speaker(Path("."))
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"]) as player:
+            speaker.player = player
+            speaker.stop()
+            self.assertIsNotNone(player.returncode)
+
     def test_a_stuck_voice_is_ended(self):
         with tempfile.TemporaryDirectory() as folder:
             speaker = Speaker(Path(folder), ["true"])
