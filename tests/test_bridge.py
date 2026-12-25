@@ -1043,7 +1043,10 @@ class VoiceTests(unittest.TestCase):
 
 class DayTests(unittest.TestCase):
     def test_sun_and_quiet_hours(self):
-        winter, summer = day.sun(date(2026, 12, 21), BERLIN), day.sun(date(2026, 6, 21), BERLIN)
+        self.addCleanup(time.tzset)
+        with patch.dict("os.environ", TZ="Europe/Berlin"):
+            time.tzset()
+            winter, summer = day.sun(date(2026, 12, 21), BERLIN), day.sun(date(2026, 6, 21), BERLIN)
         self.assertTrue(490 < winter[0] < 500 and 949 < winter[1] < 959)  # 8:15 and 15:54.
         self.assertGreater(summer[1] - summer[0], 930)
         settings = Settings(quiet=["22:30-07:00", "13:00-14:30"])
