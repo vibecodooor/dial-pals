@@ -649,6 +649,29 @@ class BridgeTests(Database):
         self.step(100)
         self.assertIsNone(self.dev.card)
 
+    def test_same_minute_after_a_pause(self):
+        self.dev.log.clear()
+        with patch("bridge.datetime") as clock:
+            clock.now.return_value = datetime(2030, 3, 5, 15).astimezone()
+            self.step(2)
+            self.step(1)
+            self.assertEqual(self.dev.log.count("DAY"), 1)
+            self.step(6)
+            self.assertEqual(self.dev.log.count("DAY"), 2)
+
+    def test_a_page_left_open_at_night(self):
+        self.ask("b", question("OK?", "OK"))
+        self.step(2)
+        self.assertIsNotNone(self.dev.card)
+        self.idle = 2000
+        self.step(200)
+        self.assertIsNone(self.dev.card)
+        self.idle = 0
+        self.step(2)
+        self.assertIsNotNone(self.dev.card)
+        self.step(200)
+        self.assertIsNone(self.dev.card)
+
     @patch("bridge.datetime")
     def test_morning_survives_a_lost_connection(self, clock):
         clock.now.return_value = datetime(2030, 3, 5, 23).astimezone()

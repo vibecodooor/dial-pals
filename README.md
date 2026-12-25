@@ -53,6 +53,8 @@ python3 dial.py bridge           # keep this running
 
 ## What you can do
 
+Once the dial knows the time, it keeps its own clock while it has power. Your pal settles down at 22:30 and wakes at 07:00, even if the computer is asleep. During the day your pal eats, plays and takes short naps. The morning greeting waits for you.
+
 | On the dial | What happens |
 | --- | --- |
 | Turn the knob | go through your chats, or through the answers on a page |
@@ -98,7 +100,7 @@ It draws straight into memory without a graphics library. Both cores share the w
 python3 dial.py test
 ```
 
-Two programs replay thousands of moments of a day and check after every picture that the display shows exactly what it should and that nobody jumps. The other tests cover the bridge.
+Two programs replay thousands of moments, including a night without the computer. They check that the display matches a fresh drawing and that nobody jumps. The other tests cover the bridge.
 
 | Folder | Content |
 | --- | --- |

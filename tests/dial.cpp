@@ -469,6 +469,16 @@ static void skip(uint32_t ms) {
 static void morning() {
   Day blank;
   assert(blank.slept(90000, 90000, false) == 30000);
+  // More than one full turn of the millisecond clock without a time check.
+  Day longDay;
+  assert(longDay.read("1439 465 980 0 4 0 0", 1));
+  uint32_t ms = 1;
+  for (int i = 0; i < 51; ++i) {
+    ms += 86400000;
+    longDay.advance(ms - 1);
+    assert(longDay.clock(ms) == 1439 && longDay.hat(false, ms) == Hat::None);
+  }
+
   for (int rise : {490, 270}) {
     for (auto cable : {"away", "here", "silent", "back"}) {
       const bool here = !strcmp(cable, "here");
@@ -501,6 +511,8 @@ static void morning() {
       run(600);
       assert(app::motion.day.clock(t) == 420 && app::mood == Mood::Home);
       assert(app::motion.performing(Motion::waking()) && !buzzes);
+      char reply[24];
+      assert(app::command("A1 CLOCK", reply, sizeof(reply)) && !strncmp(reply, "A1 CLOCK 420 waking ", 20));
       assert(light == (rise < 420 ? 70 : 55) && app::pose.hat == Hat::None);
       if (!strcmp(cable, "back")) {
         host = "A1 idle 0 0 Pal";
@@ -523,6 +535,24 @@ static void morning() {
       assert(meal);
     }
   }
+
+  // A question wakes him. Repeating the same question all night does not keep him up.
+  host = "A1 home 0 0 Pal";
+  assert(order("A1 DAY 1400 465 980 0 1 0 0"));
+  run(100);
+  skip(90000);
+  assert(app::mood == Mood::Sleep);
+  host = "A1 ask 1 1 Agent";
+  run(200);
+  assert(app::mood == Mood::Need && !buzzes);
+  skip(90000);
+  assert(app::mood == Mood::Sleep);
+  assert(order("A1 DAY 420 465 980 0 0 0 0"));
+  run(500);
+  assert(app::motion.performing(Motion::waking()));
+  host = "A1 work 1 1 Agent";
+  run(200);
+  assert(app::mood == Mood::Working);
 }
 
 static void hours() {

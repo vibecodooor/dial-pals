@@ -32,7 +32,7 @@ struct World {
 
 struct Day {
   enum Flag { Quiet = 1, Advent = 2, Christmas = 4, NewYear = 8 };
-  static constexpr uint32_t nap = 300000;
+  static constexpr int morning = 420, bedtime = 1350;
   int minute = 1200, rise = 420, set = 1080, season = Autumn, helpers = 0;
   unsigned flags = 0;
   bool here = true, known = false;
@@ -53,15 +53,28 @@ struct Day {
     at = now;
     return true;
   }
+  // Keep the part of the minute left over, even across a wrap of the millisecond clock.
+  void advance(uint32_t now) {
+    if (!known || now - at < 60000)
+      return;
+    const uint32_t elapsed = (now - at) / 60000;
+    at += elapsed * 60000;
+    minute += elapsed;
+    if (minute >= 1440) {
+      minute %= 1440;
+      flags &= Quiet; // Only the computer knows the next holiday.
+    }
+  }
   int clock(uint32_t now) const { return (minute + (now - at) / 60000) % 1440; }
   bool light(uint32_t now) const { return clock(now) >= rise && clock(now) < set; }
   Phase phase(uint32_t now) const {
     const int t = clock(now);
-    return t >= 1350 || t < rise - 40 ? Phase::Night
-           : t < rise + 50            ? Phase::Dawn
-           : t < set - 50             ? Phase::Day
-           : t < set + 40             ? Phase::Dusk
-                                      : Phase::Evening;
+    if (t >= bedtime || t < (known ? morning : rise - 40))
+      return Phase::Night;
+    return t < rise + 50 ? Phase::Dawn
+           : t < set - 50 ? Phase::Day
+           : t < set + 40 ? Phase::Dusk
+                          : Phase::Evening;
   }
   const Habit &habit(uint32_t now) const { return habits[int(phase(now))]; }
   World world(uint32_t now) const {
@@ -77,9 +90,11 @@ struct Day {
   }
   // How long he has been asleep after so much time alone. Zero while he is up.
   uint32_t slept(uint32_t alone, uint32_t now, bool online) const {
-    const uint32_t awake = !online || !here ? 60000 : habit(now).awake;
-    if (online && here && phase(now) != Phase::Night)
-      alone %= awake + nap; // By day it is only a nap.
+    const bool company = online && here;
+    const bool naps = (known || company) && phase(now) != Phase::Night;
+    const uint32_t awake = naps || company ? habit(now).awake : 60000;
+    if (naps)
+      alone %= awake + (known ? 120000 : 300000);
     return alone > awake ? alone - awake : 0;
   }
   Hat hat(bool asleep, uint32_t now) const {

@@ -54,22 +54,24 @@ class Boards:
         self.known, self.tries = set(), {}
 
     def look(self):
-        ports = [p.device for p in list_ports.comports() if (p.vid, p.pid) == (0x303A, 0x1001)]
-        self.tries = {p: n for p, n in self.tries.items() if p in ports}  # Whatever was unplugged gets a new chance.
-        return [p for p in ports if self.tries.get(p, 0) < self.ROUNDS]
+        ports = [p for p in list_ports.comports() if (p.vid, p.pid) == (0x303A, 0x1001)]
+        connected = {p.serial_number or p.device for p in ports}
+        self.tries = {k: n for k, n in self.tries.items() if k in connected}
+        return [p for p in ports if self.tries.get(p.serial_number or p.device, 0) < self.ROUNDS]
 
     def visit(self, port, serve):
+        key = port.serial_number or port.device  # The same dial can return on a different port.
         try:
-            with connect(port) as dev:
-                self.known.add(port)
+            with connect(port.device) as dev:
+                self.known.add(key)
                 serve(dev)
         except TROUBLE as error:
-            print("Link", type(error).__name__, error, flush=True)
-            if port in self.known or not isinstance(error, (Stranger, Silence)):
+            print(datetime.now().isoformat(timespec="seconds"), "Link", type(error).__name__, error, flush=True)
+            if key in self.known or not isinstance(error, (Stranger, Silence)):
                 return
-            self.tries[port] = self.ROUNDS if isinstance(error, Stranger) else self.tries.get(port, 0) + 1
-            if self.tries[port] >= self.ROUNDS:
-                print(f"{port} is left alone until it is plugged in again.", flush=True)
+            self.tries[key] = self.ROUNDS if isinstance(error, Stranger) else self.tries.get(key, 0) + 1
+            if self.tries[key] >= self.ROUNDS:
+                print(f"{port.device} is left alone until it is plugged in again.", flush=True)
 
 
 def request(dev, line, payload=b""):
@@ -327,13 +329,15 @@ class Bridge:
     def attach(self, dev):
         """Start over on a dial that was just plugged in. Unsent words and open answers are kept."""
         self.shelve(self.live.words if self.live else "")
+        if self.dev is None:
+            self.moments = [(time.monotonic(), day.Moment(tell("arrived"), "hop"))]
         self.dev, self.screen = dev, Screen(dev)
         self.shown = None
         self.listening, self.live = False, None
         self.hush()
         self.refresh_at = 0
+        self.last_poll = time.time()
         self.asked.clear()
-        self.moments = [(time.monotonic(), day.Moment(tell("arrived"), "hop"))]
         if request(dev, f"LANG {self.settings.language}") != "LANG":
             raise OSError("Install the current firmware")
         name = self.settings.name
@@ -356,7 +360,7 @@ class Bridge:
         local = datetime.now().astimezone()
         left = self.presence.left
         greeting = self.presence.update(day.idle_seconds(), local)
-        self.moments = [m for m in self.moments if now < m[0] + 15]
+        self.moments = [m for m in self.moments if self.presence.here and (m[1].act == "arrive" or now < m[0] + 15)]
         if greeting:
             self.moments = [(now, greeting)]
             news = day.recap(items, left) if left else ""
@@ -371,17 +375,19 @@ class Bridge:
         if self.listening:
             return
         card = self.card
-        if card and not self.presence.here:
-            card.until = self.until(card.kind, now)
         if card and card.request and not card.text and not self.offline:
             open_request = self.requests.get(card.request.thread)
             if not open_request or open_request.id != card.request.id:
                 self.close()
         if self.card and now >= self.card.until:
+            if not self.presence.here and (self.card.request or self.card.reply):
+                self.hush()
+                self.screen.hide()
+                return self.shelve()
             if self.card.kind == "draft":
                 self.keep(self.card.text, now)
             self.close()
-        if self.card or self.jobs:
+        if self.card or self.jobs or not self.presence.here:
             return
         for request in self.requests.values():
             if request.id not in self.asked:
@@ -691,13 +697,20 @@ class Bridge:
     # -- One pass
 
     def step(self, now):
+        # The dial goes offline after 3.5 seconds. The Mac can pause its monotonic clock in sleep.
+        wall = time.time()
+        if wall - self.last_poll > 3.5:
+            self.refresh_at = 0
+            self.screen.scene = self.shown = None
+        self.last_poll = wall
         if now >= self.refresh_at:
             self.look(now)
         self.collect()
         self.speak()
         self.tend(now)
         if self.moments and now >= self.moments[0][0] and not self.card and not self.listening:
-            self.screen.say(self.moments.pop(0)[1])
+            self.screen.say(self.moments[0][1])
+            self.moments.pop(0)
         current = self.dial.current
         name = current.title or current.agent if current else ""
         self.screen.write("n", clip(name, 26))
@@ -716,7 +729,7 @@ class Bridge:
             self.used_until = now + 5
         shown = (event.mode, *state.split()[1:])
         if shown != self.shown:
-            print("Device confirmed", *shown, flush=True)
+            print(datetime.now().isoformat(timespec="seconds"), "Device confirmed", *shown, flush=True)
             self.shown = shown
         self.handle(event, now)
 

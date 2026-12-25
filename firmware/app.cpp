@@ -67,6 +67,7 @@ bool listening = false;     // Tap once to talk, tap again to stop.
 uint32_t spokenAt = 0;      // When his voice started on the computer.
 Motion motion;
 Damage damage;
+int light = 0;
 Mood mood = Mood::Home; // This and the next two are what the last picture shows.
 Pose pose;
 Dock dock;
@@ -101,7 +102,7 @@ void invite(int next) {
 }
 // He may call for attention only outside the quiet hours.
 void call() {
-  if (!(motion.day.flags & Day::Quiet))
+  if (!(motion.day.flags & Day::Quiet) && !(motion.day.known && motion.day.phase(now) == Phase::Night))
     dial::buzz();
 }
 
@@ -118,7 +119,8 @@ bool update(const char *msg) {
     if (online && status != &s && s.mood == Mood::Need)
       call();
     if (status != &s || !online) {
-      activity = now;
+      if (online || !motion.day.known || (s.mood != Mood::Sleep && s.mood != Mood::Home))
+        activity = now;
       notice = nullptr;
       if (s.act)
         motion.perform(*s.act, now);
@@ -167,6 +169,10 @@ bool command(const char *msg, char *reply, size_t size) {
     if (!motion.day.read(msg + 7, now))
       return false;
     snprintf(reply, size, "A1 DAY");
+  } else if (!strcmp(msg, "A1 CLOCK")) {
+    const char *state = mood == Mood::Sleep ? "asleep" : motion.performing(Motion::waking()) ? "waking" : "awake";
+    snprintf(reply, size, "A1 CLOCK %d %s %d", motion.day.clock(now), state, light);
+    return true;
   } else if (char kind; sscanf(msg, "A1 SHOW %4d %c %2d %1d %c", &id, &kind, &count, &strong, &extra) == 4 &&
              id > 0 && (kind == 'r' || kind == 'c')) {
     if (listening) { // The computer did not know yet. It brings the page again later.
@@ -313,17 +319,23 @@ void usb() {
 }
 #endif
 
-// How long he has been asleep. Zero while there is something to do or someone to be with.
-uint32_t slept() {
-  if ((online && status->mood != Mood::Sleep) || page.open)
-    return 0;
-  return motion.day.slept(now - activity, now, online);
-}
-
 void render() {
-  const uint32_t asleep = slept();
-  mood = asleep ? Mood::Sleep : status->mood == Mood::Sleep ? Mood::Home : status->mood;
-  const char *text = tell(asleep ? Say::Asleep : motion.line != Say::Nothing ? motion.line : status->label);
+  Day &day = motion.day;
+  day.advance(now);
+  static bool wasNight = false;
+  static uint32_t morning = 0;
+  const bool night = day.known && day.phase(now) == Phase::Night;
+  if (wasNight && !night)
+    morning = now; // Time asleep last night does not count towards the first nap.
+  wasNight = night;
+
+  const bool waiting = day.known && !day.here && !page.open && now - activity > 60000;
+  const Status &shown = waiting && (night || status->mood == Mood::Need) ? states[0] : *status;
+  const bool idle = !online || shown.mood == Mood::Sleep || (day.known && shown.mood == Mood::Home);
+  const uint32_t alone = std::min(now - activity, now - morning);
+  const uint32_t asleep = idle && !page.open ? day.slept(alone, now, online) : 0;
+  mood = asleep ? Mood::Sleep : shown.mood == Mood::Sleep ? Mood::Home : shown.mood;
+  const char *text = tell(asleep ? Say::Asleep : motion.line != Say::Nothing ? motion.line : shown.label);
   if (mood != Mood::Need && mood != Mood::Failed && mood != Mood::Busy &&
       motion.play == Motion::Play::Pet && motion.stage() > 0)
     text = tell(Say::Purr);
@@ -339,7 +351,7 @@ void render() {
 #endif
   const int voice = mouth();
   pose = motion.tick(now, mood, volume, voice);
-  const uint32_t accent = status->mood == Mood::Need ? Face::gold : Face::mint;
+  const uint32_t accent = shown.mood == Mood::Need ? Face::gold : Face::mint;
   if (listening && *texts.get('w'))
     page.write(texts.get('w'), now, true);
   struct Window {
@@ -373,7 +385,6 @@ void render() {
     damage.update(mark, face, was);
   }
   browsing = browsing && now - turnedAt < 4000;
-  static int light = 0;
   const Habit &habit = motion.day.habit(now);
   const bool dim = asleep > 12000;
   if (const int wanted = dim ? habit.dim : habit.bright; wanted != light) // It fades slowly and wakes quickly.
@@ -553,6 +564,7 @@ void step(const dial::Input &real) {
   if (online && now - lastHost > 3500) {
     online = false;
     status = states;
+    motion.day.helpers = 0;
     turns = touched = 0;
     snprintf(agent, sizeof(agent), "%s", cast.head->name);
     silence(false);

@@ -2,6 +2,8 @@
 
 `python3 dial.py bridge` finds the dial on any USB port, shows what your agents do and brings your answers back. It keeps running when you unplug the dial.
 
+The bridge sets the clock again after the computer wakes. On macOS, questions and replies wait for you when you have been away for 15 minutes. Your pal wakes up at 07:00 on its own and greets you on your first visit.
+
 ## Claude Code and Codex
 
 ```sh
