@@ -36,7 +36,7 @@ struct Face {
   uint16_t *stage;    // The backdrop with the caption's glass and the button to talk.
   int unpacked = -1;
   World world;
-  volatile unsigned scenery = 0; // Counts changes of the backdrop.
+  unsigned scenery = 0; // Counts changes of the backdrop.
   Dock docked;
   static constexpr int W = 360, mostRows = 240;
   static constexpr int night = 0x090d24, snow = 0xfff9eb, ice = 0x9be6ef;
@@ -139,7 +139,8 @@ struct Face {
   static constexpr int edge(int i) { return i < strips ? i * 56 : W; } // Where strip i begins.
   uint16_t *coming; // The next backdrop while it is painted, and the last one while it fades away.
   World next;
-  volatile Change change = Change::None;
+  std::atomic<Change> change{Change::None};
+  std::atomic<bool> glazing{false}; // The worker is reading the backdrop.
   bool worker = false;
   int faded = fadeEnd, strip = -1; // How many strips went one step on, and which one just did.
   uint32_t fadedAt = 0;
@@ -156,9 +157,7 @@ struct Face {
   void paintAhead() {
     if (change != Change::Asked)
       return;
-    std::atomic_thread_fence(std::memory_order_acquire);
     draft(coming, next, worker);
-    std::atomic_thread_fence(std::memory_order_release);
     change = Change::Painted;
   }
 
@@ -205,18 +204,18 @@ struct Face {
         change = Change::None;
       lay(edge(strip), edge(strip + 1));
     }
+    if (glazing)
+      return false; // The sky and the whole backdrop must stay put until the glass is ready.
     const bool moved = change != Change::Fading && !w.sameSky(world); // While the land fades, the sun waits.
     if (moved)
       moveOrb(w);
     if (change == Change::None && !w.sameLand(world)) {
       next = w;
-      std::atomic_thread_fence(std::memory_order_release);
       change = Change::Asked;
       if (!worker)
         paintAhead();
     }
     if (change == Change::Painted) {
-      std::atomic_thread_fence(std::memory_order_acquire);
       if (w.sameLand(next)) {
         std::swap(backdrop, coming);
         orbX = -1; // What was kept belongs to the other picture.

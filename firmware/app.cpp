@@ -383,6 +383,9 @@ void render() {
     snprintf(dock.title, sizeof(dock.title), "%s", agent);
     dock.talk = online && status->mood != Mood::Busy;
     face.draw(now, mood, 0, pose, dock, motion.day);
+#ifdef ARDUINO
+    page.glass.update();
+#endif
     damage.update(mark, face, was);
   }
   browsing = browsing && now - turnedAt < 4000;

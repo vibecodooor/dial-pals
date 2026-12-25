@@ -53,10 +53,13 @@ static void afresh() {
   static std::vector<uint16_t> pixels(360 * 360), stage(360 * 360);
   if (app::page.visible())
     return;
-  Face face = app::face;
+  Face face{};
   face.pixels = pixels.data(), face.stage = stage.data();
-  std::fill_n(face.patch, int(Face::Slots), Patch{});
-  std::fill(face.covered, face.covered + 45, Face::Strip{});
+  face.art = app::face.art, face.backdrop = app::face.backdrop, face.coming = app::face.coming;
+  face.world = app::face.world, face.scenery = app::face.scenery, face.faded = app::face.faded;
+  face.docked = app::face.docked, face.name = app::face.name, face.words = app::face.words;
+  std::copy_n(app::face.greeted, Face::helpers, face.greeted);
+  face.glazing = true; // Use the very same sky, even when the clock just moved.
   face.lay();
   face.draw(app::now, app::mood, 0, app::pose, app::dock, app::motion.day);
   app::face.unpacked = -1; // They share the drawing.
@@ -404,6 +407,17 @@ static void dusk() {
   assert(face.change == Change::Asked && face.world.phase == Phase::Day && pushes > before + 10);
   face.paintAhead();
   assert(face.change == Change::Painted);
+  // The worker still needs the old sky. Neither a clock tick nor a ready landscape may change it.
+  const auto oldSky = face.backdrop;
+  const auto oldSun = face.world.orb;
+  face.glazing = true;
+  assert(order("A1 DAY 956 464 965 1 0 1 0"));
+  run(100);
+  assert(face.backdrop == oldSky && face.world.orb == oldSun && face.change == Change::Painted);
+  app::page.glass.prepareAhead();
+  for (const auto &pane : app::page.glass.panes)
+    assert(!app::page.glass.stale(pane));
+  assert(order("A1 DAY 950 464 965 1 0 1 0"));
   std::vector<uint16_t> last(face.stage, face.stage + 360 * 360);
   int steps = 0, widest = 0;
   for (int i = 0; i < 270; ++i) {

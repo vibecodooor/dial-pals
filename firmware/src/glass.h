@@ -14,7 +14,7 @@ struct Glass {
     int lamp;
     uint16_t *sheet = nullptr; // The softened scene, edge to edge.
     uint16_t *still = nullptr; // Scene, sheet, rim and bubble of a page at rest.
-    volatile unsigned scenery = 0;
+    std::atomic<unsigned> scenery{0};
   };
   Face &face;
   Pane panes[2] = {{Face::mint}, {Face::gold}};
@@ -99,12 +99,20 @@ struct Glass {
   }
   bool stale(const Pane &pane) const { return pane.scenery != face.scenery; }
 
-  // The glass for this lamp. Only the very first page after switching on may have to wait for it.
+  // The worker gives each lamp back as soon as its whole picture is ready.
+  void prepareAhead() {
+    if (!face.glazing)
+      return;
+    for (Pane &p : panes)
+      prepare(p);
+    face.glazing = false;
+  }
+
   Pane &pane(int lamp) {
     Pane &p = panes[lamp == panes[1].lamp];
 #ifdef ARDUINO
-    while (worker && !p.scenery)
-      delay(5);
+    while (worker && stale(p))
+      delay(1);
 #endif
     if (!worker && stale(p))
       prepare(p);
@@ -116,16 +124,26 @@ struct Glass {
     auto work = [](void *ctx) {
       auto &self = *static_cast<Glass *>(ctx);
       for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        self.prepareAhead();
         self.face.paintAhead();
-        for (Pane &p : self.panes)
-          if (self.stale(p))
-            self.prepare(p);
-        delay(120);
       }
     };
     if (xTaskCreatePinnedToCore(work, "glass", 4096, this, 1, &worker, 0) != pdPASS)
       worker = nullptr;
     face.worker = worker != nullptr;
+  }
+  unsigned requested = 0;
+  void update() {
+    if (!worker)
+      return;
+    if (requested != face.scenery) {
+      requested = face.scenery;
+      face.glazing = true;
+    } else if (face.change != Face::Change::Asked) {
+      return;
+    }
+    xTaskNotifyGive(worker);
   }
 #else
   static constexpr bool worker = false;
