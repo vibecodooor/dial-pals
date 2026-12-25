@@ -2,7 +2,9 @@
 
 A little character on your desk that shows what your coding agents are doing. It lives on a round knob with a touch display.
 
-![Ringo the red panda and Olive the owl wave](docs/pals.jpg)
+[![Ringo wakes up on a round knob beside a computer. Click for the film.](docs/trailer.webp)](docs/trailer.mp4)
+
+[Watch the film](docs/trailer.mp4), 37 seconds with music. The desk is drawn in Blender, and the display shows the real program.
 
 <p align="center">
   <img src="docs/ringo.webp" width="300" alt="Ringo the red panda thinks, jumps for joy and gets his head stroked">
@@ -71,6 +73,8 @@ Once the dial knows the time, it keeps its own clock while it has power. Your pa
 
 ## Your own character
 
+![Ringo the red panda and Olive the owl wave](docs/pals.jpg)
+
 A character is 88 drawings and a table of points such as the top of the head and the tips of the ears. The program takes care of the rest: breathing, wagging, looking around, hats, shadows and every reaction. [studio/README.md](studio/README.md) shows how to make one, with Blender or with any other tool.
 
 ## How fast it is
@@ -90,7 +94,7 @@ It draws straight into memory without a graphics library. Both cores share the w
 
 - The program was tested on one board, with one character built in (`python3 dial.py build --cast ringo`). `flash` puts both characters into the data area. That part ran in the preview, not on a board yet, so make a backup first.
 - The knob has no speaker. The voice comes out of your computer or a Bluetooth speaker connected to it.
-- The bridge runs on macOS. Linux should work, but nobody has tried it. Your presence at the computer is only noticed on macOS.
+- The bridge runs on macOS. The tests also pass on Linux, but nobody has connected a dial there yet. Your presence at the computer is only noticed on macOS.
 - The dial talks to your computer over the cable only, Wi-Fi and Bluetooth stay off. Your words and the answers go to the agent or the command you chose, and to nobody else. The voice runs on your computer.
 - The hooks were tried with real Claude Code sessions. For Codex they follow its documentation and still wait for a real session.
 
