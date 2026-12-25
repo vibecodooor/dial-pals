@@ -315,7 +315,7 @@ class BridgeTests(Database):
             (t3, "start", start),
             (t3, "show", self.opened.append),
             (t3, "answer", lambda request, given: self.answers.append((request.id, given))),
-            (bridge.time, "monotonic", lambda: self.now),
+            (bridge.time, "clock_gettime", lambda which: self.now),
             (bridge.time, "time", lambda: START + self.now - 1000),
             (day, "idle_seconds", lambda: self.idle),
             (Bridge, "copy", staticmethod(lambda text: self.copied.append(text) or self.clipboard)),
@@ -733,6 +733,16 @@ class BridgeTests(Database):
         self.dev.turns = 1
         self.step(count=3)
         self.assertIsNotNone(self.dev.card)
+
+    def test_the_time_the_computer_slept_counts(self):
+        awake = self.now
+        self.idle, self.dev.turns = 2000, 1
+        self.step(count=2)
+        self.assertTrue(self.bridge.presence.here)
+        self.now += 8 * 3600
+        with patch.object(bridge.time, "monotonic", lambda: awake), patch("builtins.print"):
+            self.bridge.step(bridge.clock())
+        self.assertFalse(self.bridge.presence.here)
 
     @patch("bridge.datetime")
     def test_morning_survives_a_lost_connection(self, clock):

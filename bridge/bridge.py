@@ -33,6 +33,11 @@ PIECE = 19_200  # Listen again after this many new bytes, 0.6 seconds.
 CARD_SECONDS = {"draft": 60, "ask": 180, "reply": 240, "helper": 60}
 
 
+def clock():
+    """Seconds that go on while the computer sleeps. time.monotonic() stands still then."""
+    return time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+
+
 # ---- The cable ----
 
 
@@ -321,13 +326,13 @@ class Bridge:
         """Start over on a dial that was just plugged in. Unsent words and open answers are kept."""
         self.shelve(self.live.words if self.live else "")
         if self.dev is None:
-            self.moments = [(time.monotonic(), day.Moment(tell("arrived"), "hop"))]
+            self.moments = [(clock(), day.Moment(tell("arrived"), "hop"))]
         self.dev, self.screen = dev, Screen(dev)
         self.shown = None
         self.listening, self.live = False, None
         self.hush()
         self.refresh_at = 0
-        self.last_poll = time.time()
+        self.last_poll = clock()
         self.asked.clear()
         if request(dev, f"LANG {self.settings.language}") != "LANG":
             raise OSError("Install the current firmware")
@@ -534,7 +539,7 @@ class Bridge:
             self.run(work, self.sent, lambda: self.lost(text))
 
     def sent(self, thread):
-        self.dial.follow(thread, time.monotonic())
+        self.dial.follow(thread, clock())
         self.refresh_at = 0
         self.flash("sent")
 
@@ -586,14 +591,14 @@ class Bridge:
         if aim.act == "show":
             return self.present(aim.card)
         if words:
-            self.draft(f"{before} {words}".strip(), aim, time.monotonic())
+            self.draft(f"{before} {words}".strip(), aim, clock())
         else:
             self.unheard(aim, before, card)
 
     def unheard(self, aim, before="", card=None):
         """Nothing was understood. What was there before comes back."""
         if before:
-            return self.draft(before, aim, time.monotonic())
+            return self.draft(before, aim, clock())
         if card:
             self.present(card)
             return self.flash("quiet")
@@ -671,7 +676,7 @@ class Bridge:
     # -- Work
 
     def flash(self, code):
-        self.flash_code, self.flash_until = code, time.monotonic() + 3
+        self.flash_code, self.flash_until = code, clock() + 3
 
     def run(self, work, done, failed):
         job = self.pool.submit(work), done, failed
@@ -696,12 +701,10 @@ class Bridge:
     # -- One pass
 
     def step(self, now):
-        # The dial goes offline after 3.5 seconds. The Mac can pause its monotonic clock in sleep.
-        wall = time.time()
-        if wall - self.last_poll > 3.5:
+        if now - self.last_poll > 3.5:  # The dial went offline, for example because the computer slept.
             self.refresh_at = 0
             self.screen.scene = self.shown = None
-        self.last_poll = wall
+        self.last_poll = now
         if now >= self.refresh_at:
             self.look(now)
         self.collect()
@@ -800,7 +803,7 @@ def serve(dev, bridge, ear):
         raise OSError("Install the current firmware")
     bridge.attach(dev)
     while True:
-        now = time.monotonic()
+        now = clock()
         if now >= bridge.refresh_at and not bridge.listening:
             ear.sync(dev)
         bridge.step(now)
