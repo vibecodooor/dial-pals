@@ -318,7 +318,8 @@ static void talking() {
   put('w', "Tell the team");
   run(300);
   assert(!strcmp(app::page.shown, "Tell the team"));
-  uint8_t sample[] = {7, 9};
+  uint8_t sample[8000]; // A quarter second, the shortest recording he keeps.
+  memset(sample, 7, sizeof(sample));
   app::mic.audio = sample;
   app::mic.used = sizeof(sample);
   tap(100, 150); // A tap anywhere ends it. The words stay.
@@ -326,7 +327,8 @@ static void talking() {
   assert(app::mic.used == sizeof(sample) && sample[0] == 7);
   host = nullptr; // The cable goes away before the computer collects the recording.
   run(3600);
-  assert(!app::online && !app::mic.used && !sample[0] && !sample[1]);
+  assert(!app::online && !app::mic.used);
+  assert(std::all_of(std::begin(sample), std::end(sample), [](uint8_t byte) { return !byte; }));
   app::mic.audio = nullptr;
   host = "A1 home 1 4 Codex";
   run(1200);

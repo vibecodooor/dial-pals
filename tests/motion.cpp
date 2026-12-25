@@ -79,7 +79,7 @@ static void tallest() {
 
 // The brim can reach into the other core's rows, especially when he curls up.
 static void hats() {
-  for (int index : {78, 79}) {
+  for (int index : {0, 78, 79}) {
     if (index >= cast.head->poses)
       continue;
     Pose pose;
