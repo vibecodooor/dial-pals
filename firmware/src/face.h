@@ -643,12 +643,9 @@ struct Face {
     const int rows = (std::min(W, rig.screenY(lastRow * unit + 4) + cell) - top) / cell;
     const int mid = rows * share / 256;
     Patch upper, lower;
-    const int late = dial::cores.together(
-        [&] {
-          upper = band(rig, top, 0, mid);
-          hat(pose, rig);
-        },
-        [&] { lower = band(rig, top, mid, rows); });
+    const int late = dial::cores.together([&] { upper = band(rig, top, 0, mid); },
+                                         [&] { lower = band(rig, top, mid, rows); });
+    hat(pose, rig); // The brim can lie over both halves.
     // Move rows towards the core that finished first.
     share = std::clamp(share - (late > 500) * 4 + (late < -500) * 4, 104, 168);
 #ifdef ARDUINO
@@ -674,14 +671,7 @@ struct Face {
                                                                      : mint;
     const World around = day.world(ms);
     if (!follow(around, ms))
-      dial::cores.together(
-          [&] {
-            for (int i = 0; i < Slots; ++i)
-              if (i != Body && i != Docked && i != Named)
-                restore(patch[i].left, patch[i].top, patch[i].right, patch[i].bottom);
-            shear(W / cell / 2 + 3, W / cell);
-          },
-          [&] { shear(0, W / cell / 2 + 3); });
+      dial::cores.together([&] { shear(W / cell / 2, W / cell); }, [&] { shear(0, W / cell / 2); });
     dress(dock);
     std::fill(covered, covered + W / cell, Strip{});
     std::fill(patch, patch + Slots, Patch{});
@@ -752,6 +742,9 @@ struct Face {
   }
   // Takes him away again, row by row.
   HOT void shear(int from, int end) {
+    for (int i = 0; i < Slots; ++i)
+      if (i != Body && i != Docked && i != Named)
+        restore(patch[i].left, std::max(patch[i].top, from * cell), patch[i].right, std::min(patch[i].bottom, end * cell - 1));
     for (int i = from; i < end; ++i)
       if (covered[i].to > covered[i].from)
         restore(covered[i].from, i * cell, covered[i].to - 1, i * cell + cell - 1);
