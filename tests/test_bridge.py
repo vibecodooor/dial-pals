@@ -375,6 +375,16 @@ class BridgeTests(Database):
         self.assertIsNone(self.dev.card)
         self.assertEqual((self.sent, self.copied), ([], [self.words]))
 
+    def test_the_chat_id_is_replaced_in_private(self):
+        self.path.write_text("old")
+        self.path.chmod(0o644)
+        with self.path.open() as old:
+            self.talk()
+            self.tap()
+            self.assertEqual(old.read(), "old")
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.path.read_text(), "fresh\n")
+
     def test_first_words_start_his_chat_and_later_ones_continue_it(self):
         self.talk()
         self.tap()
@@ -636,6 +646,15 @@ class BridgeTests(Database):
         self.assertIsNone(self.dev.card)
         self.tap()
         self.assertEqual((self.dev.texts["b"], self.opened), ("Color?", []))
+
+    def test_a_vanished_run_does_not_wait_forever(self):
+        self.turn(1)
+        self.talk()
+        self.tap()
+        self.db.execute("DELETE FROM orchestration_v2_projection_runs WHERE run_id='run-b'")
+        self.step(2, count=2)
+        self.assertFalse(self.bridge.source.waiting)
+        self.assertIsNone(self.dev.card)
 
     def test_he_brings_the_reply(self):
         self.turn(1)

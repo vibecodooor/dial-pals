@@ -7,6 +7,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bridge"))
@@ -122,6 +123,30 @@ class HookTests(unittest.TestCase):
     def test_words_are_private(self):
         self.event("Stop", last_assistant_message="Secret")
         self.assertEqual([oct(p.stat().st_mode & 0o777) for p in (self.home / "agents").glob("*.json")], ["0o600"])
+
+    def test_bad_files_do_not_hide_other_chats(self):
+        self.event("UserPromptSubmit")
+        for i, bad in enumerate([
+            {"mood": "work"}, {"parent": "s1"}, {"at": "yesterday"}, {"parent": [], "title": "X", "since": 1}
+        ]):
+            path = self.home / "agents" / f"bad{i}.json"
+            with self.subTest(bad=bad):
+                path.write_text(json.dumps({"at": time.time()} | bad))
+                self.assertEqual(self.moods(), [("Claude", "shop", "work", 0)])
+
+    def test_scripts_in_the_project_and_at_home(self):
+        script = self.home / "reply.sh"
+        script.write_text("#!/bin/sh\ncat\n")
+        script.chmod(0o700)
+        with patch.dict(os.environ, HOME=str(self.home)):
+            for name in ("reply.sh", "~/reply.sh", "./reply.sh"):
+                with self.subTest(name=name):
+                    source = hooks.Hooks(Settings(command=[name], project=str(self.home)), self.home / "agents")
+                    source.ask("Hi")
+                    end = time.monotonic() + 3
+                    while not source.answers and time.monotonic() < end:
+                        time.sleep(0.01)
+                    self.assertEqual([r.text for r in source.look(time.time()).replies], ["Hi"])
 
     def test_the_command_answers(self):
         with self.assertRaises(SourceError):
