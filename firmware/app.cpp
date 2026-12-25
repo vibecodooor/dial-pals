@@ -424,10 +424,11 @@ void listen() {
 }
 // The recording ends. With "keep" the computer fetches the rest and answers with a page or with HIDE.
 void silence(bool keep) {
-  if (!listening)
+  if (!listening && keep)
     return;
+  if (listening)
+    activity = now;
   listening = false;
-  activity = now;
 #ifdef ARDUINO
   if (keep && mic.used < 8000) {
     keep = false;
