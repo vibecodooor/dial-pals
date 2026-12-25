@@ -826,7 +826,8 @@ def main():
         source = T3(settings, FOLDER)
     else:
         source = Hooks(settings, STATUS)
-    speaker = Speaker(Path(settings.voice).expanduser() if settings.voice else FOLDER / "voice", settings.player)
+    home = Path(settings.voice).expanduser() if settings.voice else FOLDER / "voice"
+    speaker = Speaker(home, settings.player, language=settings.language)
     ear, ports = FavoriteEar(FOLDER / "ear"), Boards()
     if not settings.recognizer:
         print("No recognizer is set, so he cannot understand what you say. See bridge/README.md.", flush=True)

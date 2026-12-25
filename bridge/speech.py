@@ -42,13 +42,14 @@ def sentences(text):
 
 
 class Voice:
-    def __init__(self, models, pitch=0.0, speed=1.0, german="DE-F", english="F2"):
+    def __init__(self, models, pitch=0.0, speed=1.0, german="DE-F", english="F2", language="en"):
         os.environ.setdefault("DIZIONE_DATA", str(models / "phonemizer"))
         sys.path.insert(0, str(models.parent / "packages"))
         import numpy
         import onnxruntime
 
         self.np = numpy
+        self.language = language
         self.pitch, self.speed = pitch, speed
         self.names = {"de": german, "en": english}
         options = onnxruntime.SessionOptions()
@@ -109,7 +110,7 @@ class Voice:
 
     def speak(self, text, path, style="neutral"):
         np = self.np
-        rate, lang, parts = 24000, "de", []
+        rate, lang, parts = 24000, self.language, []
         for sentence in sentences(text):
             lang = language(sentence, lang)
             parts += [self.read(sentence, lang, style), np.zeros(int(0.12 * rate), np.float32)]

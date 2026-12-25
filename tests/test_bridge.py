@@ -1011,7 +1011,7 @@ class VoiceTests(unittest.TestCase):
             except OSError:
                 pass  # It was gone before the text arrived.
             self.assertLess(time.monotonic() - began, 5)
-            speaker.worker.communicate()
+            self.assertIsNone(speaker.worker)
 
     def test_language_and_feeling(self):
         self.assertEqual(language("Der Build ist fertig."), "de")

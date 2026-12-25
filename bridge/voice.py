@@ -75,10 +75,10 @@ def feeling(text):
 class Speaker:
     """Keeps the voice loaded in its own process and plays one text at a time."""
 
-    def __init__(self, home, player=(), pitch=0.2, speed=1.05):
+    def __init__(self, home, player=(), pitch=0.2, speed=1.05, language="en"):
         self.python, self.models = home / "venv/bin/python", home / "models"
         self.command = list(player) or next((p for p in PLAYERS if shutil.which(p[0])), None)
-        self.settings = {"models": str(self.models), "pitch": pitch, "speed": speed}
+        self.settings = {"models": str(self.models), "pitch": pitch, "speed": speed, "language": language}
         self.worker = self.player = self.folder = None
         self.pool = ThreadPoolExecutor(1)  # Its own, so that a stuck voice never holds up anything else.
 
@@ -88,11 +88,14 @@ class Speaker:
 
     def order(self, text):
         """Prepare a text without waiting for it."""
+        self.stop()  # The worker may reuse the sound file once the player has left.
         return self.pool.submit(self.prepare, text)
 
     def ask(self, job, patience=90):
         fresh = not self.worker or self.worker.poll() is not None
         if fresh:
+            if self.worker:
+                self.worker.communicate()
             self.worker = subprocess.Popen(
                 [self.python, HERE / "speech.py", json.dumps(self.settings)],
                 stdin=subprocess.PIPE,
@@ -102,11 +105,16 @@ class Speaker:
         watch = threading.Timer(patience, self.worker.kill)
         watch.start()
         try:
-            if fresh:
-                self.worker.stdout.readline()
+            if fresh and not self.worker.stdout.readline():
+                raise OSError("The voice did not start")
             self.worker.stdin.write(json.dumps(job) + "\n")
             self.worker.stdin.flush()
-            return json.loads(self.worker.stdout.readline() or "null")
+            return json.loads(self.worker.stdout.readline())
+        except (OSError, ValueError):
+            self.worker.kill()
+            self.worker.communicate()
+            self.worker = None
+            return None
         finally:
             watch.cancel()
 
@@ -125,4 +133,9 @@ class Speaker:
     def stop(self):
         if self.player and self.player.poll() is None:
             self.player.terminate()
+            try:
+                self.player.wait(timeout=0.25)
+            except subprocess.TimeoutExpired:
+                self.player.kill()
+                self.player.wait()
         self.player = None
