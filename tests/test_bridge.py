@@ -536,6 +536,38 @@ class BridgeTests(Database):
         self.step(2, count=3)
         self.assertIsNone(self.dev.card)
 
+    def test_questions_must_fit_without_losing_letters(self):
+        for i, asked in enumerate([
+            question("Keep if a ≥ b?", "Yes"),
+            question("Keep?", "File A→B", "File B"),
+            question("Keep?", "File 一", "File 二"),
+            question("Keep?", "File A", "File  A"),
+            question("W" * 1901, "Yes"),
+            question("Keep?", "ü" * 1200),
+        ]):
+            with self.subTest(i=i):
+                self.ask("b", asked, key=f"q{i}")
+                self.step(2)
+                self.assertEqual(self.dev.manner, ["c", "1", "0"])
+                self.tap()
+                self.assertEqual((self.opened[-1:], self.answers), (["b"], []))
+            self.resolve()
+            self.step(2)
+
+    def test_an_unreadable_question_cannot_be_answered_by_voice(self):
+        self.ask("b", question("確認", "Yes"))
+        self.step(2)
+        self.talk()
+        self.tap()
+        self.assertEqual((self.answers, self.sent, self.opened), ([], [], ["b"]))
+
+    def test_a_wide_option_is_spelled_out_above_the_button(self):
+        self.ask("b", question("Which?", "W" * 16 + "A", "W" * 16 + "B"))
+        self.step(2)
+        self.assertIn("W" * 16 + "A", self.dev.texts["b"])
+        self.turn(1)
+        self.assertIn("W" * 16 + "B", self.dev.texts["b"])
+
     def test_question_can_be_answered_by_voice(self):
         self.ask("b", question("Color?", "Green"))
         self.step(2)
@@ -725,6 +757,21 @@ class BridgeTests(Database):
         self.settle()
         self.assertEqual((self.dev.texts["b"], self.dev.texts["t"]), (self.words, "To whom?"))
         self.assertNotIn("HIDE", self.dev.log)  # The page stays while the words settle.
+
+    def test_a_slow_recognizer_gets_to_finish_before_a_pause_counts(self):
+        self.dev.mode, self.dev.clip = "listen", b""
+        self.speaking(1)
+        self.pool.gate.clear()
+        self.addCleanup(self.pool.gate.set)
+        self.words += " again"
+        self.dev.clip += bytes(32000)
+        self.step(2)
+        self.step(3)
+        self.assertEqual(self.dev.mode, "listen")
+        self.pool.gate.set()
+        self.pool.last.result(5)
+        self.step()
+        self.assertEqual(self.dev.texts["w"], self.words)
 
     def test_short_pauses_do_not_end_it(self):
         self.dev.mode, self.dev.clip = "listen", b""
