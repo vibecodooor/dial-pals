@@ -603,6 +603,11 @@ static void hours() {
 // The character an interrupted flash leaves behind is noticed, wherever it broke off.
 static void broken(std::vector<char> data) {
   assert(Cast::whole(data.data()));
+  const auto &head = *reinterpret_cast<const Cast::Header *>(data.data());
+  auto longId = head, longName = head;
+  memset(longId.id, 'a', sizeof(longId.id));
+  memset(longName.name, 'b', sizeof(longName.name));
+  assert(!Cast::valid(&longId) && !Cast::valid(&longName));
   for (size_t left = data.size() * 9 / 10; left > sizeof(Cast::Header); left = left * 2 / 3) {
     std::fill(data.begin() + left, data.end(), char(0xff));
     assert(Cast::valid(data.data()) && !Cast::whole(data.data()));
@@ -626,6 +631,9 @@ int main(int argc, char **argv) {
   app::now = t;
   app::begin();
   assert(app::ready() && order("A1 LANG de") && order("A1 LANG en") && !order("A1 LANG xx"));
+  // The byte limit falls in the middle of the last letter.
+  const std::string prefix(249, 'i');
+  assert(app::face.name.label((prefix + "ü").c_str(), 0, 2000) == Ink::measure(inter16, prefix.c_str(), prefix.size()));
   for (int i = 0; i < app::castCount; ++i) {
     char line[24];
     snprintf(line, sizeof(line), "A1 CAST %s", app::castId(i));

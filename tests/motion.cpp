@@ -69,6 +69,14 @@ static void order() {
   assert(tightest > -.05f && widest < 3.5f);
 }
 
+// The last row of the tallest drawing needs its neighbour above, never a block below.
+static void tallest() {
+  face.unpack(0);
+  face.high = Face::mostRows;
+  face.band(Rig(Pose{}), 0, 0, Face::W / Face::cell);
+  face.unpacked = -1;
+}
+
 // The brim can reach into the other core's rows, especially when he curls up.
 static void hats() {
   for (int index : {78, 79}) {
@@ -184,6 +192,7 @@ int main(int argc, char **argv) {
     assert(file.size() > sizeof(Cast::Header) && cast.open(file.data()));
     face.unpacked = -1;
     puts(cast.head->name);
+    tallest();
     hats();
     order();
     bounds();
