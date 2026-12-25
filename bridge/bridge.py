@@ -302,7 +302,7 @@ class Live:
     def over(self, now):
         """True after a pause. The recognizer has listened again since the last new word."""
         limit = self.PAUSE if self.words else self.SILENCE
-        return now - self.changed > limit and self.asked > self.changed + 1
+        return not self.job and now - self.changed > limit and self.asked > self.changed + 1
 
 
 class Bridge:
@@ -436,18 +436,23 @@ class Bridge:
     def ask(self, request, now, part=0, given=None):
         self.asked.add(request.id)
         question = request.questions[part]
-        text = question.text if spoken(question.text) else tell("unreadable")
-        choices = [Choice(spoken(o), "answer", o) for o in question.options]
-        if text != question.text or not all(c.label for c in choices):
-            choices = []  # Nobody should confirm what the dial cannot write.
-        choices.append(Choice(tell("on computer"), "show", request.thread))
-        pages = []
-        if any(c.long for c in choices):  # Then the text says all of it, before anybody taps.
-            title = self.title(request.thread)
-            pages = [(title, f"“{c.label}” {text}" if c.long else text) for c in choices]
+        title = self.title(request.thread)
+        text = " ".join(question.text.split())
+        show = Choice(tell("on computer"), "show", request.thread)
+        choices = [Choice(" ".join(o.split()), "answer", o) for o in question.options] + [show]
+        pages = [(title, f"“{c.label}” {text}" if c.long and c != show else text) for c in choices]
+        # Allow for wide words wrapping across the dial's 24 leaves.
+        if (
+            not text or any(not c.label or spoken(c.label) != c.label for c in choices)
+            or len({c.label for c in choices}) != len(choices)
+            or any(len(body) > 1000 or trim(body) != body for _, body in pages)
+        ):
+            text, choices, pages = tell("unreadable"), [show], []
+        elif all(body == text for _, body in pages):
+            pages = []  # Turning the knob need not start the voice again.
         self.open(
             Card(
-                *("ask", self.title(request.thread), text, choices),
+                *("ask", title, text, choices),
                 self.until("ask", now),
                 request=request,
                 part=part,
@@ -574,7 +579,7 @@ class Bridge:
     def target(self, now):
         card = self.card
         if card and card.kind == "ask":
-            return Aim("answer", card=card)
+            return Aim("answer" if len(card.choices) > 1 else "show", card=card)
         if card and card.kind == "draft":  # More words for the same draft. The choice stays as it is.
             act, target = card.choice.act, card.choice.target
             return self.aim if card.request else Aim(act, target if act == "send" else None)
@@ -588,6 +593,8 @@ class Bridge:
         return Aim("pal")
 
     def heard(self, words, aim, before="", card=None):
+        if aim.act == "show":
+            return self.present(aim.card)
         if words:
             self.draft(f"{before} {words}".strip(), aim, time.monotonic())
         else:
@@ -632,11 +639,12 @@ class Bridge:
             job, live.job = live.job, None
             if job.exception() is None and live.hear(job.result(), now):
                 self.screen.write("w", trim(live.words))
-        if not live.job and len(live.clip) - live.tried >= PIECE:
+        if live.over(now):
+            if request(self.dev, "ENOUGH") != "ENOUGH":
+                raise OSError("Recording did not stop")
+        elif not live.job and len(live.clip) - live.tried >= PIECE:
             live.tried, live.asked = len(live.clip), now
             live.job = self.pool.submit(self.recognize, bytes(live.clip))
-        if live.over(now) and request(self.dev, "ENOUGH") != "ENOUGH":
-            raise OSError("Recording did not stop")
 
     # -- His voice
 

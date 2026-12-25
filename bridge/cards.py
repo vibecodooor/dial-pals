@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass, field
 
 LONGEST = 1900  # Letters. The dial keeps 2400 bytes for each text.
-LABEL = 24  # Letters of a choice that fit on the dial.
+LABEL = 24  # The dial can shorten a wide label again.
 QUIET_ACTS = ("close", "keep", "show")  # Choices that do not send anything.
 
 
@@ -16,7 +16,7 @@ class Choice:
 
     @property
     def long(self):
-        return len(spoken(self.label)) > LABEL
+        return len(self.label) > 10  # Even ten of the widest letters fit the 190 pixel button.
 
 
 @dataclass
