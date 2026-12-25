@@ -15,11 +15,13 @@ import socket
 import sqlite3
 import struct
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
+from config import store
 from source import Helper, Question, Reply, Request, Session, Source, SourceError, View
 
 DATA = Path.home() / ".t3/userdata"
@@ -182,7 +184,9 @@ def reply(db, run):
         "SELECT thread_id, status FROM orchestration_v2_projection_runs WHERE run_id = ?",
         (run,),
     ).fetchone()
-    if not row or row[1] in ACTIVE:
+    if not row:
+        raise LookupError(run)
+    if row[1] in ACTIVE:
         return None
     text = db.execute(
         """
@@ -340,9 +344,11 @@ class T3(Source):
         self.brief = (Path(__file__).parent / f"brief-{settings.language}.md").read_text()
         self.brief = self.brief.replace("{name}", name).replace("{owner}", settings.name or "your owner")
         self.waiting = set()  # Runs started from the dial whose answer comes back to it.
+        self.lock = threading.Lock()
+        self.missing = set()
         try:
             self.assistant = self.path.read_text().strip() or None
-        except OSError:
+        except (OSError, UnicodeError):
             self.assistant = None
 
     def look(self, now):
@@ -351,18 +357,34 @@ class T3(Source):
             found = sessions(db, now)
             view = View(found, pending(db, [s.thread for s in found if s.mood == "ask"]))
             view.helpers = helpers(db, [s.thread for s in found if s.helpers])
-            for run in list(self.waiting):
-                if said := reply(db, run):
-                    self.waiting.discard(run)
+            with self.lock:
+                runs = self.waiting.copy()
+            missing = set()
+            for run in runs:
+                try:
+                    said = reply(db, run)
+                except LookupError:
+                    if run not in self.missing:  # A new run may not have reached the database yet.
+                        missing.add(run)
+                        continue
+                else:
+                    if said is None:
+                        continue
                     view.replies.append(said)
+                with self.lock:
+                    self.waiting.discard(run)
+            self.missing = missing
         finally:
             db.close()
         return view
 
-    def send(self, thread, text):
-        run = send(thread, text)
+    def watch(self, run):
         if run:
-            self.waiting.add(run)
+            with self.lock:
+                self.waiting.add(run)
+
+    def send(self, thread, text):
+        self.watch(send(thread, text))
         return thread
 
     def ask(self, text):
@@ -375,9 +397,8 @@ class T3(Source):
             if known:
                 return self.send(self.assistant, text)
         self.assistant, run = start(self.home, self.brief + text, *self.options)
-        self.path.write_text(self.assistant + "\n")
-        if run:
-            self.waiting.add(run)
+        store(self.path, self.assistant + "\n")
+        self.watch(run)
         return self.assistant
 
     def begin(self, text):

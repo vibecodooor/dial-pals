@@ -1,6 +1,8 @@
 """Agents that report through bridge/hook.py. Words go to a command of your choice and its answer comes back."""
 
 import json
+import math
+import os
 import queue
 import shutil
 import subprocess
@@ -26,12 +28,19 @@ class Hooks(Source):
         for path in self.folder.glob("*.json") if self.folder.exists() else ():
             try:
                 data = json.loads(path.read_text())
-                if now - data.get("at", 0) < FORGET:
+                if not isinstance(data, dict) or not math.isfinite(data["at"]):
+                    continue
+                if now - data["at"] < FORGET:
+                    keys = ("parent", "title") if "parent" in data else ("agent", "title", "words")
+                    if not all(isinstance(data.get(key), str) for key in keys):
+                        continue
+                    if "parent" in data:
+                        data["since"] = int(data["since"])
                     yield path.stem, data
                 else:
                     path.unlink()  # Its agent ended without a word.
-            except (OSError, ValueError):
-                continue  # It was just replaced or taken away.
+            except (OSError, ValueError, KeyError, TypeError, OverflowError):
+                continue  # One bad file must not hide the other chats.
 
     def look(self, now):
         view, helpers, chats = View(), {}, {}
@@ -42,7 +51,7 @@ class Hooks(Source):
         for name, data in self.files(now):
             age = now - data["at"]
             if "parent" in data:
-                helper = Helper(None, data["parent"], data["title"], int(data["since"]))
+                helper = Helper(None, data["parent"], data["title"], data["since"])
                 helpers.setdefault(helper.parent, []).append(helper)
             elif data.get("mood") in MOODS:
                 chats[name] = data, age
@@ -61,8 +70,13 @@ class Hooks(Source):
         """The command may take minutes. Until it has answered, it is one more chat at work."""
         if not self.command:
             raise SourceError("No command")
-        if not shutil.which(self.command[0]) and not (self.home / self.command[0]).exists():
-            raise SourceError(f"{self.command[0]} not found")
+        name = self.command[0]
+        program = shutil.which(name) if Path(name).name == name else None
+        if not program:
+            program = shutil.which(str((self.home / os.path.expanduser(name)).absolute()))
+        if not program:
+            raise SourceError(f"{name} not found")
+        self.command = [program, *self.command[1:]]
         self.running.append(text)
         self.words.put(text)
         self.assistant = "assistant"

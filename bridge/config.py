@@ -4,6 +4,7 @@ import json
 import locale
 import os
 import re
+import tempfile
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +13,15 @@ import words
 
 FOLDER = Path(os.environ.get("DIALPALS_HOME") or Path.home() / ".config/dialpals")
 STATUS = FOLDER / "agents"  # Hooks leave the state of every agent here.
+
+
+def store(path, text):
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            tmp.write(text.encode())
+        os.replace(tmp.name, path)
+    except OSError:
+        print("Could not save", path.name, flush=True)
 
 
 def around_here():

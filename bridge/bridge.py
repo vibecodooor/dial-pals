@@ -5,7 +5,6 @@ import re
 import shutil
 import sqlite3
 import subprocess
-import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -16,7 +15,7 @@ import config
 import day
 import serial
 from cards import Card, Choice, clip, plain, spoken, trim
-from config import FOLDER, STATUS
+from config import FOLDER, STATUS, store
 from hooks import Hooks
 from serial.tools import list_ports
 from source import SourceError
@@ -197,15 +196,6 @@ class Screen:
 
 
 # ---- What he remembers ----
-
-
-def store(path, text):
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-            tmp.write(text.encode())
-        os.replace(tmp.name, path)
-    except OSError:
-        print("Could not save", path.name, flush=True)
 
 
 class FavoriteEar:
