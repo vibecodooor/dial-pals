@@ -233,8 +233,8 @@ bool command(const char *msg, char *reply, size_t size) {
 }
 
 void silence(bool keep);
-#ifdef ARDUINO
 Mic mic;
+#ifdef ARDUINO
 uint32_t submitted = 0;
 uint32_t drawUs = 0, flushUs = 0, worstUs = 0;
 // A touch or turn sent over the cable, so that tests can use the real screen.
@@ -435,8 +435,8 @@ void silence(bool keep) {
     react(Say::TooShort);
     motion.perform(act::puzzled, now);
   }
-  mic.stop(keep);
 #endif
+  mic.stop(keep);
   if (keep) {
     dial::buzz();
     page.wait(now);

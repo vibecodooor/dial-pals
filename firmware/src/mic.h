@@ -1,14 +1,17 @@
 #pragma once
 #ifdef ARDUINO
 #include <driver/i2s_pdm.h>
+#endif
 
 struct Mic {
   static constexpr size_t capacity = 32000 * 60;
-  i2s_chan_handle_t channel = nullptr;
   uint8_t *audio = nullptr;
   size_t used = 0;
   bool active = false;
   int level = 0;
+
+#ifdef ARDUINO
+  i2s_chan_handle_t channel = nullptr;
 
   bool start() {
     if (!audio)
@@ -48,10 +51,13 @@ struct Mic {
     }
     used += n;
   }
+#endif
   void stop(bool keep) {
     if (active) {
+#ifdef ARDUINO
       i2s_channel_disable(channel);
       i2s_del_channel(channel);
+#endif
       active = false;
       level = 0;
     }
@@ -62,4 +68,3 @@ struct Mic {
     }
   }
 };
-#endif
