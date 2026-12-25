@@ -1,4 +1,5 @@
 import json
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -7,11 +8,61 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "preview")]
+sys.path[:0] = [str(ROOT), str(ROOT / "preview"), str(ROOT / "studio")]
 import dial
+import numpy as np
+import pack
 import preview
+from PIL import Image
 
 BLANK = bytes(preview.PICTURE)
+
+
+class CommandTests(unittest.TestCase):
+    def test_build_accepts_a_name_or_file(self):
+        ringo = ROOT / "cast/ringo.cast"
+        with tempfile.TemporaryDirectory() as folder, patch.object(dial, "BUILD", Path(folder)), patch.object(dial, "run"):
+            for cast in ("ringo", str(ringo)):
+                dial.build(cast)
+                self.assertEqual((Path(folder) / "built-in.cast").read_bytes(), ringo.read_bytes())
+
+    def test_shots_accepts_names_and_reports_a_bad_file_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script, target = Path(folder) / "script", Path(folder) / "sheet.png"
+            script.write_text("wait 100\nshot\n")
+            args = [sys.executable, ROOT / "dial.py", "shots"]
+            done = subprocess.run([*args, "ringo,olive", script, target, "1"], capture_output=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            with Image.open(target) as sheet:
+                sheet.verify()
+            bad = Path(folder) / "bad.cast"
+            bad.write_bytes(b"bad")
+            for name in (bad, "missing"):
+                done = subprocess.run([*args, name, script, target], capture_output=True, text=True)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertEqual(len(done.stderr.splitlines()), 1, done.stderr)
+                self.assertIn(Path(name).stem, done.stderr)
+
+    def test_pack_names_the_missing_step(self):
+        with tempfile.TemporaryDirectory() as folder:
+            recipe = Path(folder) / "ringo.json"
+            recipe.write_text(json.dumps({"pictures": "missing", "props": "props"}))
+            done = subprocess.run([sys.executable, ROOT / "studio/pack.py", recipe, Path(folder) / "out.cast"],
+                                  capture_output=True, text=True)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertEqual(len(done.stderr.splitlines()), 1, done.stderr)
+            self.assertIn("dial.py draw", done.stderr)
+
+    def test_cast_names_leave_a_spare_byte(self):
+        image = Image.new("RGBA", (1, 1), "white")
+        items = {key: (image, (0, 0), (0, 0)) for key in pack.ITEMS}
+        data = dict(frames=[np.asarray(image)], anatomy=[], items=items, arms=(0, 0, 0),
+                    touch=(0,) * 11, ears="none", detail=1)
+        block = pack.build(id="a" * 11, name="ü" * 9 + "a", **data)
+        self.assertEqual((block[19], block[39]), (0, 0))
+        for key, name in (("x" * 12, "Ok"), ("ok", "ü" * 10), ("a\0b", "Ok")):
+            with self.subTest(key=key, name=name), self.assertRaises(ValueError):
+                pack.build(id=key, name=name, **data)
 
 
 class DataAreaTests(unittest.TestCase):
@@ -41,6 +92,11 @@ class DataAreaTests(unittest.TestCase):
 
 
 class HookSettingsTests(unittest.TestCase):
+    def test_a_hook_outlives_the_python_that_printed_it(self):
+        with patch.object(sys, "executable", "/gone/venv/bin/python"):
+            hook = json.loads(dial.hooks("codex"))["hooks"]["Stop"][0]["hooks"][0]
+        self.assertEqual(shlex.split(hook["command"])[0], "python3")
+
     def test_every_event_calls_the_hook(self):
         for agent, events in dial.EVENTS.items():
             found = json.loads(dial.hooks(agent))["hooks"]
