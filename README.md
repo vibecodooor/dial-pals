@@ -2,9 +2,9 @@
 
 A little character on your desk that shows what your coding agents are doing. It lives on a round knob with a touch display.
 
-[![Ringo wakes up on a round knob beside a computer. Click for the film.](docs/trailer.webp)](docs/trailer.mp4)
+![Ringo wakes up on a round knob beside a computer, shows a question from an agent and jumps for joy. Olive gets her head stroked.](docs/trailer.webp)
 
-[Watch the film](docs/trailer.mp4), 37 seconds with music. The desk is drawn in Blender, and the display shows the real program.
+The desk is drawn in Blender, and the display shows the real program. [Download the film with music](docs/trailer.mp4?raw=true) (37 seconds, 9 MB).
 
 <p align="center">
   <img src="docs/ringo.webp" width="300" alt="Ringo the red panda thinks, jumps for joy and gets his head stroked">
