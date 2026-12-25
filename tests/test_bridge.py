@@ -641,13 +641,32 @@ class BridgeTests(Database):
         self.ask("b", question("Color?", "Green"))
         self.step(2)
         self.step(100, count=10)
-        self.assertIsNotNone(self.dev.card)
+        self.assertIsNone(self.dev.card)
         self.idle = 0
         self.step(2)
         self.step(100)
         self.assertIsNotNone(self.dev.card)
         self.step(100)
         self.assertIsNone(self.dev.card)
+
+    @patch("bridge.datetime")
+    def test_morning_survives_a_lost_connection(self, clock):
+        clock.now.return_value = datetime(2030, 3, 5, 23).astimezone()
+        self.idle = 2000
+        self.step(2)
+        self.dev.log.clear()
+        clock.now.return_value = datetime(2030, 3, 6, 8).astimezone()
+        self.step(9 * 3600)
+        self.assertNotIn("SAY", self.dev.log)
+        self.idle = 0
+        with patch.object(self.bridge.screen, "say", side_effect=OSError):
+            with self.assertRaises(OSError):
+                self.step(2)
+        self.bridge.attach(self.dev)
+        self.step(3)
+        self.assertEqual(self.dev.texts["s"], "Good morning!")
+        self.step(20)
+        self.assertEqual(self.dev.log.count("SAY"), 1)
 
     def speaking(self, seconds):
         """The recording goes on. Sound arrives at 32000 bytes a second."""
@@ -946,7 +965,7 @@ class CableTests(unittest.TestCase):
 
             close = __exit__
 
-        port = type("Port", (), {"device": "/dev/x", "vid": 0x303A, "pid": 0x1001})
+        port = type("Port", (), {"serial_number": "one", "device": "/dev/x", "vid": 0x303A, "pid": 0x1001})
         plugged, board, served = [port], Board(), []
 
         def plug(*_, **__):
@@ -986,6 +1005,11 @@ class CableTests(unittest.TestCase):
             board.name = b""  # Known, but silent for a while.
             rounds(6)
             self.assertEqual(board.opened, 13)
+            port.device = "/dev/y"  # The same dial gets a new name after sleep.
+            rounds(4)
+            board.name = b"A1 PALS 1 Olive\n"
+            rounds(1)
+            self.assertEqual(len(served), 4)
 
     def test_silence(self):
         self.assertEqual(level(bytes(8000)), (bytes(8000), 0))

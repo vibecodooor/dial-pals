@@ -460,6 +460,71 @@ static void dusk() {
   face.worker = false;
 }
 
+// Skip the quiet minutes. Keep the usual steps for falling asleep and waking up.
+static void skip(uint32_t ms) {
+  t += ms - 25;
+  run(25);
+}
+
+static void morning() {
+  Day blank;
+  assert(blank.slept(90000, 90000, false) == 30000);
+  for (int rise : {490, 270}) {
+    for (auto cable : {"away", "here", "silent", "back"}) {
+      const bool here = !strcmp(cable, "here");
+      const bool offline = !strcmp(cable, "silent") || !strcmp(cable, "back");
+      auto time = [&](int minute) {
+        char line[48];
+        snprintf(line, sizeof(line), "A1 DAY %d %d 1020 0 %d %d 0", minute, rise,
+                 minute >= 1350 ? 5 : minute < 420, here);
+        assert(order(line));
+      };
+      host = "A1 idle 0 0 Pal";
+      time(1430);
+      run(100, 0, 0, false, 1);
+      if (offline)
+        host = nullptr;
+      buzzes = 0;
+      skip(120000 - 100);
+      run(3000);
+      assert(app::mood == Mood::Sleep && light == 6);
+      skip(480000 - 3000);
+      for (int m = 0; m < 420; m += 10) {
+        if (host)
+          time(m);
+        skip(600000 - (m == 410 ? 200 : 0));
+        assert(app::mood == Mood::Sleep && light == 6);
+      }
+      run(200);
+      if (host)
+        time(420);
+      run(600);
+      assert(app::motion.day.clock(t) == 420 && app::mood == Mood::Home);
+      assert(app::motion.performing(Motion::waking()) && !buzzes);
+      assert(light == (rise < 420 ? 70 : 55) && app::pose.hat == Hat::None);
+      if (!strcmp(cable, "back")) {
+        host = "A1 idle 0 0 Pal";
+        time(420);
+      }
+      bool meal = false, nap = false, up = false;
+      for (int m = 1; m <= 40; ++m) {
+        skip(60000);
+        if (host)
+          time(420 + m);
+        nap |= app::mood == Mood::Sleep;
+        up |= nap && app::motion.performing(Motion::waking());
+        meal |= app::pose.snack > 0;
+      }
+      assert(up);
+      for (int i = 0; !meal && i < 200; ++i) {
+        skip(7500);
+        meal = app::pose.snack > 0;
+      }
+      assert(meal);
+    }
+  }
+}
+
 static void hours() {
   // At night, alone and with nothing to do, he falls asleep. A hand does not wake him, being let go does.
   host = "A1 idle 1 4 Codex";
@@ -539,6 +604,7 @@ int main(int argc, char **argv) {
     talking();
     dusk();
     hours();
+    morning();
     printf("%s passed. %d windows\n", cast.head->name, std::exchange(pushes, 0));
   }
 }
