@@ -123,9 +123,7 @@ struct Page {
   // ---- Drawing ----
 
   // Where a part was painted in this frame.
-  struct Area {
-    int left, top, right, bottom;
-  };
+  using Area = Glass::Area;
   static constexpr Area iconArea{118, 0, 242, 75}, titleArea{50, 76, 310, 95},
       bodyArea{14, 96, 348, 271}, choiceArea{54, 272, 306, 312},
       talkArea{158, 312, 202, 354};
@@ -309,8 +307,10 @@ struct Page {
       moving = true, settled = false;
       scenery = pane.scenery;
       lamp = pane.lamp;
+      const Area last = glass.painted;
       move(pane, pose, x, p, volume, turned(now));
-      mark(0, 0, Face::W - 1, Face::W - 1);
+      const Area dirty = last.with(glass.painted);
+      mark(dirty.left, dirty.top, dirty.right, dirty.bottom);
     } else {
       if (!settled) {
         glass.rest(face.pixels, pane);

@@ -160,8 +160,20 @@ struct Glass {
     int16_t out0 = 0, in0 = 0, in1 = 0, out1 = W, soil0 = W, soil1 = 0;
   } row[W];
 
-  void forget() { std::fill(row, row + W, Row{}); }
+  struct Area {
+    int left = 0, top = 0, right = W - 1, bottom = W - 1;
+    Area with(Area other) const {
+      return {std::max(0, std::min(left, other.left)), std::max(0, std::min(top, other.top)),
+              std::min(W - 1, std::max(right, other.right)), std::min(W - 1, std::max(bottom, other.bottom))};
+    }
+  } painted;
+
+  void forget() {
+    std::fill(row, row + W, Row{});
+    painted = {}; // The first frame replaces the whole scene.
+  }
   void soil(int left, int top, int right, int bottom) {
+    painted = painted.with({left, top, right, bottom});
     for (int y = std::max(0, top); y <= std::min(W - 1, bottom); ++y) {
       row[y].soil0 = std::min<int>(row[y].soil0, std::max(0, left));
       row[y].soil1 = std::max<int>(row[y].soil1, std::min(W, right + 1));
@@ -224,9 +236,13 @@ struct Glass {
       }
       const float away = inverse * (1 + t * inverse), nx = dx * away, ny = dy * away;
       const float lit = nx * Brush::lightX + ny * Brush::lightY, cube = lit * lit * lit, hi = lit > 0 ? cube : -.5f * cube;
-      const float u = std::max(0.f, 1 - t * bend), pull = 58 * u * u;
-      const int sx = std::clamp(int(x - nx * pull), 0, W - 1), sy = std::clamp(int(y - ny * pull), 0, W - 1);
-      uint32_t c = Brush::blend(Brush::spread(sheet[x]), Brush::spread(face.backdrop[sy * W + sx]), int(u * u * 24 + .5f));
+      const float u = std::max(0.f, 1 - t * bend);
+      uint32_t c = Brush::spread(sheet[x]);
+      if (const int part = int(u * u * 24 + .5f)) {
+        const float pull = 58 * u * u;
+        const int sx = std::clamp(int(x - nx * pull), 0, W - 1), sy = std::clamp(int(y - ny * pull), 0, W - 1);
+        c = Brush::blend(c, Brush::spread(face.backdrop[sy * W + sx]), part);
+      }
       if (t < .5f)
         c = Brush::blend(Brush::spread(scene[x]), c, int((t + .5f) * 32));
       const float glow = u * u * u * (.06f + .26f * hi), edge = 1 - std::abs(t - .9f) * .62f;
@@ -237,7 +253,11 @@ struct Glass {
   }
   void lens(uint16_t *to, const Pane &pane, float x, float y, float r) {
     const Lens at{x, y, std::max(3.f, r), std::min(11.f, r * .4f)};
-    dial::cores.split(0, W, 24, [&](int from, int end) { rows(to, pane.sheet, row, at, from, end); });
+    const float reach = at.r + shade + 1;
+    const Area lens{int(x - reach), int(y - reach), int(x + reach), int(y + reach)};
+    const Area dirty = painted.with(lens);
+    painted = lens;
+    dial::cores.split(dirty.top, dirty.bottom + 1, 24, [&](int from, int end) { rows(to, pane.sheet, row, at, from, end); });
   }
   void rest(uint16_t *to, const Pane &pane) {
     dial::cores.split(0, W, 24, [&](int from, int end) {
